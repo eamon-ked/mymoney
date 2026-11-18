@@ -1725,7 +1725,7 @@ final class LedgerStore {
     @discardableResult
     func recordAsDebtPayment(_ entryId: UUID, debt debtId: UUID, from fundingId: UUID, amount: Money, interest: Money,
                              fees: Money, date: Date, occurrenceId: UUID? = nil) throws -> UUID {
-        guard let record = entryRecord(entryId), record.status == .posted, record.kind == .expense,
+        guard let record = entryRecord(entryId), record.status == .posted, record.kind == .expense || isMoveBetweenOwnMoney(record),
               let debt = account(debtId), debt.kind.isLiability,
               let funding = account(fundingId), funding.kind.isAsset else { throw StoreError.notFound }
         guard amount.isPositive else { throw StoreError.invalid("Enter an amount greater than zero.") }
@@ -1836,14 +1836,50 @@ final class LedgerStore {
         guard let person = account(personId), person.kind == .lent,
               let from = account(accountId), from.kind.isBalanceSheet, from.kind != .lent else { throw StoreError.notFound }
         guard amount.isPositive else { throw StoreError.invalid("Enter an amount greater than zero.") }
-        let owe = -snapshot.balance(person.id)
-        if owe < amount {
-            throw StoreError.invalid("You owe \(person.name) \(MoneyFormat.string(Money.max(owe, .zero(owe.currency)))). Lower the amount.")
-        }
+        try checkYouOwe(person, covers: amount)
         do {
             return try post(EntryFactory.transfer(amount, from: from.info, to: person.info, date: date,
                                                   memo: memo.isEmpty ? "Paid back to \(person.name)" : memo))
         } catch { throw StoreError.from(error) }
+    }
+
+    private func checkYouOwe(_ person: LedgerAccountRecord, covers amount: Money) throws {
+        let owe = -snapshot.balance(person.id)
+        if owe < amount {
+            throw StoreError.invalid("You owe \(person.name) \(MoneyFormat.string(Money.max(owe, .zero(owe.currency)))). Lower the amount.")
+        }
+    }
+
+    /// A move from one of your money accounts to another, with no person or loan involved
+    func isMoveBetweenOwnMoney(_ record: EntryRecord) -> Bool {
+        record.kind == .transfer && record.lines.count == 2 && record.lines.allSatisfy {
+            account($0.accountId).map { $0.kind.isAsset && $0.kind != .lent } ?? false
+        }
+    }
+
+    /// Whether this entry can be recorded again as paying someone back. A split bill can't: it already has people on it.
+    func canRecordAsPayBack(_ record: EntryRecord) -> Bool {
+        guard record.status == .posted else { return false }
+        if record.kind == .transfer { return isMoveBetweenOwnMoney(record) }
+        return record.kind == .expense && !record.lines.contains { account($0.accountId)?.kind == .lent }
+    }
+
+    /// Money saved as spending, or as a move to another of your accounts, that really paid someone back:
+    /// it's recorded again as a payment from the account it left, so it lowers what you owe them
+    @discardableResult
+    func recordAsPayBack(_ entryId: UUID, person personId: UUID) throws -> UUID {
+        guard let record = entryRecord(entryId), canRecordAsPayBack(record),
+              let person = account(personId), person.kind == .lent,
+              let line = record.lines.first(where: { $0.minorUnits < 0 && (account($0.accountId)?.kind.isBalanceSheet ?? false) }),
+              let own = account(line.accountId) else { throw StoreError.notFound }
+        let amount = Money(minorUnits: line.minorUnits, currency: line.currency).magnitude
+        try checkYouOwe(person, covers: amount)
+        let entry: Entry
+        do {
+            entry = try EntryFactory.transfer(amount, from: own.info, to: person.info, date: record.date,
+                                              memo: record.memo.isEmpty ? "Paid back to \(person.name)" : record.memo)
+        } catch { throw StoreError.from(error) }
+        return try replace(entryId, with: entry, notes: record.notes)
     }
 
     /// When someone said they'd pay back, or you said you would

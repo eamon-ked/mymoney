@@ -82,6 +82,10 @@ enum DemoData {
                            try? EntryFactory.expense(aed(900), from: current.info, category: cat("Transport"), date: last, memo: "Fuel")]
             entries.compactMap { $0 }.forEach { _ = try? store.post($0) }
         }
+        if CommandLine.arguments.contains("-owedFriend"), let friend = try? store.lentAccount(named: "Alex") {
+            // Someone you owe, for recording a transfer as paying them back
+            _ = try? store.borrow(aed(5000), from: friend.id, into: current.id, date: day(-20))
+        }
         try? store.updateSettings { $0.bufferMinor = 50000; $0.onboardingDone = true; $0.onboardingStep = 4; $0.lastBackupAt = today }
     }
 

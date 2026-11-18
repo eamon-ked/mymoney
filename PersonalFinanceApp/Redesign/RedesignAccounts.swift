@@ -656,7 +656,7 @@ extension Redesign {
                 feesText = MoneyFormat.editable(parts.fees, emptyWhenZero: true)
                 return
             }
-            if let replacing, let paid = replacing.entry.lines.first(where: { app.record($0.accountId)?.kind.isAsset == true }) {
+            if let replacing, let paid = replacing.entry.lines.first(where: { $0.amount.isNegative && app.record($0.accountId)?.kind.isAsset == true }) {
                 amount = MoneyFormat.editable(paid.amount.magnitude)
                 fundingId = paid.accountId
                 date = replacing.date

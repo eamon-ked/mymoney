@@ -150,6 +150,80 @@ struct LendingTests {
         #expect(s.expenseCategories.allSatisfy { spent($0).isZero })
     }
 
+    @Test func aMoveToAnotherAccountBecomesPayingSomeoneBack() throws {
+        let savings = try store.createAccount(name: "Savings", kind: .bank, opening: Self.aed(1000), openingDate: today)
+        let sam = try store.lentAccount(named: "Sam")
+        try store.borrow(Self.aed(500), from: sam.id, into: current.id, date: today)
+        let moved = try store.post(EntryFactory.transfer(Self.aed(200), from: current.info, to: savings.info, date: today, memo: "Sent"))
+        let id = try store.recordAsPayBack(moved, person: sam.id)
+        let s = store.snapshot
+        #expect(s.balance(sam.id) == Self.aed(-300))
+        #expect(s.balance(current.id) == Self.aed(10_300))
+        #expect(s.balance(savings.id) == Self.aed(1000))
+        #expect(s.expenseCategories.allSatisfy { spent($0).isZero })
+        #expect(store.entryRecord(moved)?.status == .void)
+        #expect(store.entryRecord(id)?.date == today)
+    }
+
+    @Test func spendingBecomesPayingSomeoneBack() throws {
+        let people = store.peopleCategory
+        let sam = try store.lentAccount(named: "Sam")
+        try store.borrow(Self.aed(500), from: sam.id, into: current.id, date: today)
+        let paid = try store.post(EntryFactory.expense(Self.aed(500), from: current.info, category: people.info, date: today, memo: "TRF TO SAM"))
+        try store.recordAsPayBack(paid, person: sam.id)
+        #expect(store.snapshot.balance(sam.id).isZero)
+        #expect(store.snapshot.balance(current.id) == Self.aed(10_000))
+        #expect(spent(people).isZero)
+    }
+
+    @Test func moneySentToSomeoneElseCanPayBackAFriend() throws {
+        let people = store.peopleCategory
+        let sam = try store.lentAccount(named: "Sam")
+        try store.changeOwed(Self.aed(-200), person: sam.id, date: today, memo: "Borrowed before")
+        let sent = try store.postCaptured(EntryFactory.expense(Self.aed(75), from: current.info, category: people.info, date: today, memo: "Jordan Lee"),
+                                          source: .sms, cardHint: nil, needsReview: false)
+        let id = try store.recordAsPayBack(sent, person: sam.id)
+        let s = store.snapshot
+        #expect(s.balance(sam.id) == Self.aed(-125))
+        #expect(s.balance(current.id) == Self.aed(9925))
+        #expect(spent(people).isZero)
+        #expect(store.entryRecord(id)?.memo == "Jordan Lee")
+    }
+
+    @Test func payingBackMoreThanYouOweChangesNothing() throws {
+        let savings = try store.createAccount(name: "Savings", kind: .bank, opening: Self.aed(1000), openingDate: today)
+        let sam = try store.lentAccount(named: "Sam")
+        try store.borrow(Self.aed(100), from: sam.id, into: current.id, date: today)
+        let moved = try store.post(EntryFactory.transfer(Self.aed(200), from: current.info, to: savings.info, date: today, memo: "Sent"))
+        #expect(throws: StoreError.self) { try store.recordAsPayBack(moved, person: sam.id) }
+        #expect(store.entryRecord(moved)?.status == .posted)
+        #expect(store.snapshot.balance(sam.id) == Self.aed(-100))
+        #expect(store.snapshot.balance(savings.id) == Self.aed(1200))
+    }
+
+    @Test func aSplitBillCantBecomePayingSomeoneBack() throws {
+        let food = try #require(store.snapshot.expenseCategories.first)
+        let sam = try store.lentAccount(named: "Sam")
+        let alex = try store.lentAccount(named: "Alex")
+        try store.borrow(Self.aed(500), from: sam.id, into: current.id, date: today)
+        var form = EntryForm(kind: .expense, amount: Self.aed(300), accountId: current.id, categoryId: food.id, memo: "Dinner", date: today)
+        form.shares = [(alex.id, Self.aed(100))]
+        let id = try store.save(form)
+        #expect(throws: StoreError.self) { try store.recordAsPayBack(id, person: sam.id) }
+        #expect(store.entryRecord(id)?.status == .posted)
+    }
+
+    @Test func aMoveToAnotherAccountBecomesALoanPayment() throws {
+        let savings = try store.createAccount(name: "Savings", kind: .bank, opening: Self.aed(1000), openingDate: today)
+        let loan = try store.addAccount(name: "Car loan", kind: .loan, balance: Self.aed(5000), openingDate: today)
+        let moved = try store.post(EntryFactory.transfer(Self.aed(300), from: current.info, to: savings.info, date: today, memo: "Sent"))
+        try store.recordAsDebtPayment(moved, debt: loan.id, from: current.id, amount: Self.aed(300), interest: Self.aed(0), fees: Self.aed(0), date: today)
+        let s = store.snapshot
+        #expect(s.owed(loan.id) == Self.aed(4700))
+        #expect(s.balance(current.id) == Self.aed(9700))
+        #expect(s.balance(savings.id) == Self.aed(1000))
+    }
+
     @Test func lendingOnACard() throws {
         let card = try store.addAccount(name: "Card", kind: .creditCard, balance: Self.aed(0), openingDate: today)
         let sam = try store.lentAccount(named: "Sam")

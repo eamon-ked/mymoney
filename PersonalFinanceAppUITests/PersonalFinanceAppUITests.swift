@@ -591,6 +591,19 @@ final class JourneyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["shareMonth"].waitForExistence(timeout: 5), "Last month can be shared")
     }
 
+    /// A move to another account that really paid a friend back can be recorded as that payment
+    @MainActor
+    func testTransferBecomesPayingAFriendBack() {
+        launch(["-demoData", "-owedFriend", "-tab", "accounts"])
+        tapScrolling(button("Current account"), "Current account")
+        tapScrolling(button("Move to savings"), "the transfer")
+        tapScrolling(button("It was something else"), "It was something else")
+        let friend = app.buttons["Alex"].firstMatch
+        XCTAssertTrue(friend.waitForExistence(timeout: 5), "Offers the friend you owe")
+        friend.tap()
+        expect("Recorded as a payment to Alex.", "The transfer became a payment")
+    }
+
     /// Free keeps an accurate picture: the first statement import and export need no Plus
     @MainActor
     func testFreeImportAndExport() {

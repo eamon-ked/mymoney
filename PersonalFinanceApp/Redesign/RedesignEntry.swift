@@ -821,15 +821,27 @@ extension Redesign {
             let s = app.snapshot
             let throughOwn = record.lines.contains { app.record($0.accountId).map { $0.kind.isBalanceSheet && $0.kind != .lent } ?? false }
             let people = s.accounts.filter { $0.kind == .lent && !$0.archived }
-            let couldPayDebt = record.kind == .expense && !s.debts.isEmpty
+            let couldPayDebt = (record.kind == .expense || app.store.isMoveBetweenOwnMoney(record)) && !s.debts.isEmpty
                 && record.lines.contains { app.record($0.accountId)?.kind.isAsset == true }
+            let peopleOwed = app.store.canRecordAsPayBack(record) ? app.lent.filter { $0.youOwe && !$0.archived } : []
             let couldLend = throughOwn && (record.kind == .expense || record.kind == .income)
             let couldSplit = throughOwn && record.kind == .expense
             let own = record.lines.first { app.record($0.accountId).map { $0.kind.isBalanceSheet && $0.kind != .lent } ?? false }?.accountId
             // Cards and loans have their own payment choice below, with interest
             let otherAccounts = s.accounts.filter { $0.kind.isAsset && $0.kind != .lent && $0.id != own }
-            if couldPayDebt || couldLend {
+            if couldPayDebt || couldLend || !peopleOwed.isEmpty {
                 Menu {
+                    if !peopleOwed.isEmpty {
+                        Section("I paid back") {
+                            ForEach(peopleOwed) { p in
+                                Button(app.accountLabel(p.id)) {
+                                    problem = app.attempt("Recorded as a payment to \(app.accountLabel(p.id)).") {
+                                        try app.store.recordAsPayBack(record.id, person: p.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if couldLend && !otherAccounts.isEmpty {
                         Section(record.kind == .expense ? "I moved it to my account" : "It came from my account") {
                             ForEach(otherAccounts) { a in
@@ -942,7 +954,7 @@ extension Redesign {
 
         var body: some View {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Choose the card or loan it paid. It's recorded again as a payment, with the interest split off, and the expense is replaced.")
+                Text("Choose the card or loan it paid. It's recorded again as a payment, with the interest split off, and the original entry is replaced.")
                     .rdText(.body).foregroundStyle(Theme.muted)
                 AccountChoice(label: "Paid", selection: $debtId, accounts: app.cards + app.loans)
                 if let debtId, let debt = app.record(debtId) {

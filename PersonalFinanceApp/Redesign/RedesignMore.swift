@@ -100,7 +100,7 @@ extension Redesign {
                 VStack(alignment: .leading, spacing: 0) {
                     switch page {
                     case .activity: ActivityTab()
-                    case .reports: ReportsPage()
+                    case .reports: ReportsPage().modifier(AskForRatingAfterShare())
                     case .forecast: ForecastPage()
                     case .profile: ProfilePage()
                     case .settings: SettingsPage()
@@ -789,6 +789,7 @@ extension Redesign {
         @State private var trialEligible = false
         @State private var working = false
         @State private var problem: String?
+        @State private var redeeming = false
 
         static let termsURL = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
         static let privacyURL = URL(string: "https://mymoney-legal-docs.pages.dev/privacy-policy.html")!
@@ -829,8 +830,15 @@ extension Redesign {
                 .accessibilityIdentifier("buyPlus")
                 Text(selected == PlusStore.lifetime ? "One payment. No subscription." : "Cancel anytime in Settings › Apple Account › Subscriptions.")
                     .rdText(.caption).foregroundStyle(Theme.muted).frame(maxWidth: .infinity)
-                Button("Restore purchases") { Task { await restore() } }
-                    .rdText(.label).foregroundStyle(Theme.primary).frame(maxWidth: .infinity, minHeight: 44).disabled(working)
+                HStack {
+                    Button("Restore purchases") { Task { await restore() } }
+                        .frame(maxWidth: .infinity, minHeight: 44).disabled(working)
+                    Button("Redeem code") { redeeming = true }
+                        .frame(maxWidth: .infinity, minHeight: 44).disabled(working)
+                        .accessibilityIdentifier("redeemCode")
+                }
+                .rdText(.label).foregroundStyle(Theme.primary)
+                .offerCodeRedemption(isPresented: $redeeming) { _ in Task { await plus.refresh() } }
                 Redesign.footnote("Subscriptions renew automatically at the price shown unless cancelled at least 24 hours before the end of the current period. Payment is charged to your Apple Account. Any unused part of a free trial ends when you subscribe.")
                 HStack(spacing: 16) {
                     Button("Terms of Use") { openURL(Self.termsURL) }

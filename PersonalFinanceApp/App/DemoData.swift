@@ -74,6 +74,14 @@ enum DemoData {
         try? store.saveReserve(Reserve(name: "Japan trip", amount: aed(6000), accountId: savings.id, target: aed(15000),
                                        targetDate: store.calendar.date(byAdding: .month, value: 7, to: day(0))))
         if CommandLine.arguments.contains("-screenshots") { screenshotExtras(store, current: current, card: card, cat: cat, day: day, aed: aed) }
+        if CommandLine.arguments.contains("-lastMonth"), let last = store.calendar.date(byAdding: .month, value: -1, to: today) {
+            // A finished month, for the card that shares one
+            let entries = [try? EntryFactory.income(aed(18000), to: current.info, category: cat("Salary"), date: last, memo: "Salary"),
+                           try? EntryFactory.expense(aed(6500), from: current.info, category: cat("Groceries"), date: last, memo: "Supermarket"),
+                           try? EntryFactory.expense(aed(2100), from: current.info, category: cat("Utilities"), date: last, memo: "Bills"),
+                           try? EntryFactory.expense(aed(900), from: current.info, category: cat("Transport"), date: last, memo: "Fuel")]
+            entries.compactMap { $0 }.forEach { _ = try? store.post($0) }
+        }
         try? store.updateSettings { $0.bufferMinor = 50000; $0.onboardingDone = true; $0.onboardingStep = 4; $0.lastBackupAt = today }
     }
 

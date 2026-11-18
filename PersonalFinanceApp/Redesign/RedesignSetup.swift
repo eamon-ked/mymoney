@@ -100,6 +100,7 @@ extension Redesign {
 
         private func finish() {
             try? app.store.updateSettings { $0.onboardingDone = true; $0.onboardingStep = Self.last }
+            Notifications.startWithMonthReview()
         }
     }
 

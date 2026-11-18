@@ -322,6 +322,17 @@ extension Redesign {
             }
             .padding(.vertical, 24).padding(.horizontal, 4)
 
+            // Only a finished month is shared: part-way through, "spent less than last month" wouldn't be true yet.
+            // On the current month that's the one just ended, which is also where the note on the 1st lands.
+            let finished = key < s.monthKey ? report
+                : Reports.month(BudgetMonth.adding(-1, to: key, calendar: s.calendar), ledger: s.ledger, expenseCategories: expense,
+                                incomeCategories: income, budget: s.budget, calendar: s.calendar, loanCategories: s.loanCategories)
+            if let recap = MonthRecap.from(finished) {
+                ShareMonth(recap: recap, monthName: (BudgetMonth.start(of: recap.month, calendar: s.calendar) ?? s.today)
+                    .formatted(.dateTime.month(.wide)))
+                    .padding(.bottom, 16)
+            }
+
             if report.totals.income.isPositive {
                 VStack(spacing: 10) {
                     bar("Money in", report.totals.income, max: max(report.totals.income, total))

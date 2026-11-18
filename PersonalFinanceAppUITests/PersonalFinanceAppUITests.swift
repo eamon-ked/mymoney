@@ -583,6 +583,14 @@ final class JourneyUITests: XCTestCase {
         }
     }
 
+    /// Sharing a month is free, and only a finished month can be shared
+    @MainActor
+    func testShareFinishedMonthFromReports() {
+        launch(["-demoData", "-noPlus", "-lastMonth", "-tab", "more"])
+        tapScrolling(button("Reports"), "Reports")
+        XCTAssertTrue(app.buttons["shareMonth"].waitForExistence(timeout: 5), "Last month can be shared")
+    }
+
     /// Free keeps an accurate picture: the first statement import and export need no Plus
     @MainActor
     func testFreeImportAndExport() {

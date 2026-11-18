@@ -68,6 +68,13 @@ enum Notifications {
 
     static func isOn(_ group: Group) -> Bool { UserDefaults.standard.object(forKey: group.key) as? Bool ?? true }
     static func isOn(_ extra: Extra) -> Bool { UserDefaults.standard.bool(forKey: extra.key) }
+
+    /// Someone who has just finished setup gets the month in review on the 1st, with its card to share;
+    /// it stays a choice in Settings, and anyone who already set it keeps their choice
+    static func startWithMonthReview() {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: Extra.monthReview.key) == nil { defaults.set(true, forKey: Extra.monthReview.key) }
+    }
     static var hour: Int { UserDefaults.standard.object(forKey: hourKey) as? Int ?? 9 }
     static var hideAmounts: Bool { UserDefaults.standard.bool(forKey: hideAmountsKey) }
 

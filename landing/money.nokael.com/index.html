@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#F7F6F1">
+<title>Nokael Money: private budgeting app for iPhone</title>
+<meta name="description" content="Nokael Money is a budgeting app for iPhone that never asks for your bank password. Statements are read on your phone, and your data stays there.">
+<link rel="canonical" href="https://money.nokael.com/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23354E3C'/%3E%3Cpath d='M8 23C8 13 14 8 25 7c0 11-5 17-13 17-1.500 0-3-.3-4-1Zm0 2c2-6 6-10 11-12' fill='none' stroke='%23F7F6F1' stroke-width='1.800' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<meta name="apple-itunes-app" content="app-id=6749822478">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Nokael Money">
+<meta property="og:title" content="Your budget, without giving anyone your bank password">
+<meta property="og:description" content="A private budgeting app for iPhone. Statements are read on your phone, and your data stays there.">
+<meta property="og:url" content="https://money.nokael.com/">
+<meta property="og:image" content="https://money.nokael.com/assets/share-v1.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Nokael Money: your budget, without giving anyone your bank password.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "MobileApplication",
+  "name": "Nokael Money",
+  "alternateName": "Budget & Safe to Spend: Nokael",
+  "operatingSystem": "iOS 17.6 or later",
+  "applicationCategory": "FinanceApplication",
+  "url": "https://money.nokael.com/",
+  "downloadUrl": "https://apps.apple.com/app/id6749822478",
+  "installUrl": "https://apps.apple.com/app/id6749822478",
+  "image": "https://money.nokael.com/assets/share-v1.jpg",
+  "publisher": { "@type": "Organization", "name": "Nokael", "url": "https://www.nokael.com" }
+}
+</script>
+<style>
+:root {
+  --green: #354E3C;
+  --green-deep: #26382C;
+  --cream: #F7F6F1;
+  --ink: #26382C;
+  --muted: #586A5D;
+  --line: #DEDFD4;
+  --sage: #A8B8A0;
+  --serif: ui-serif, "New York", "Iowan Old Style", Georgia, "Times New Roman", serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--cream);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 17px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; }
+a:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; border-radius: 4px; }
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr);
+  min-height: min(100svh, 820px);
+}
+.intro {
+  display: flex;
+  flex-direction: column;
+  padding: 32px clamp(32px, 6vw, 88px) 56px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--green);
+  font-weight: 600;
+  font-size: 16px;
+}
+.brand svg { width: 22px; height: 22px; }
+.pitch { margin-block: auto; padding-block: 56px 16px; max-width: 620px; }
+h1 {
+  margin: 0;
+  color: var(--green);
+  font-family: var(--serif);
+  font-size: clamp(40px, 5.1vw, 68px);
+  font-weight: 500;
+  line-height: 1.06;
+  letter-spacing: -.018em;
+  text-wrap: balance;
+}
+.lede { margin: 24px 0 32px; max-width: 30em; color: var(--muted); font-size: 19px; line-height: 1.5; }
+.badge { display: inline-block; line-height: 0; border-radius: 8px; }
+.badge img { display: block; width: 168px; height: 56px; }
+.fineprint { margin: 14px 0 0; color: var(--muted); font-size: 14px; }
+
+.showcase {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: hidden;
+  padding: 64px 32px 0;
+  background: linear-gradient(180deg, var(--green-deep), var(--green));
+}
+.phone {
+  width: min(100%, 360px);
+  height: min(680px, 86%);
+  min-height: 520px;
+  padding: 10px 10px 0;
+  background: #161B17;
+  border-radius: 50px 50px 0 0;
+  box-shadow: 0 24px 70px rgba(10, 18, 13, .4);
+}
+.phone img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+  border-radius: 41px 41px 0 0;
+}
+
+.points {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(32px, 5vw, 72px);
+  margin: 0;
+  padding: clamp(56px, 8vw, 96px) clamp(32px, 6vw, 88px);
+  list-style: none;
+}
+.points h2 {
+  margin: 0 0 8px;
+  color: var(--green);
+  font-family: var(--serif);
+  font-size: 25px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.points p { margin: 0; color: var(--muted); }
+
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 32px;
+  margin: 0 clamp(32px, 6vw, 88px);
+  padding: 24px 0 calc(32px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 15px;
+}
+footer p { margin: 0; }
+footer nav { display: flex; gap: 24px; }
+footer a { display: inline-block; padding-block: 4px; text-underline-offset: 3px; }
+
+@media (max-width: 860px) {
+  .hero { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .intro { padding: 20px 20px 48px; }
+  .pitch { margin: 0; padding-block: 44px 0; }
+  h1 { font-size: clamp(38px, 10.6vw, 60px); }
+  .lede { font-size: 18px; margin: 20px 0 28px; }
+  .showcase { padding: 48px 20px 0; }
+  .phone { width: min(100%, 320px); height: 460px; min-height: 0; border-radius: 44px 44px 0 0; }
+  .phone img { border-radius: 35px 35px 0 0; }
+  .points { grid-template-columns: minmax(0, 1fr); gap: 32px; padding: 52px 20px; }
+  footer { margin-inline: 20px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <section class="hero">
+    <div class="intro">
+      <div class="brand">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 18.500C4 10 10 4.500 20.500 4c.5 10.500-4.500 16-11.500 16-1.600 0-3-.5-4-1.500Z"/><path d="M4 21c2-6 5.500-9.500 10.500-11.500"/></svg>
+        Nokael Money
+      </div>
+      <div class="pitch">
+        <h1>Your budget, without giving anyone your bank password</h1>
+        <p class="lede">A calm budgeting app for iPhone that shows what’s safe to spend, after your bills and savings.</p>
+        <a class="badge" href="https://apps.apple.com/app/apple-store/id6749822478?pt=127596727&amp;ct=website&amp;mt=8">
+          <img src="https://tools.applemediaservices.com/api/badges/download-on-the-app-store/black/en-us?size=250x83" width="168" height="56" alt="Download on the App Store" referrerpolicy="no-referrer">
+        </a>
+        <p class="fineprint">Free to download. Requires iOS 17.6 or later.</p>
+      </div>
+    </div>
+    <div class="showcase">
+      <div class="phone">
+        <img src="/assets/home-v1.jpg" width="780" height="1650" alt="The Nokael Money home screen, showing the amount that is safe to spend until payday and upcoming bills.">
+      </div>
+    </div>
+  </section>
+
+  <ul class="points">
+    <li>
+      <h2>No bank login</h2>
+      <p>Download a statement from your bank and open it in the app. It’s read on your iPhone, and the app never signs in to your bank.</p>
+    </li>
+    <li>
+      <h2>Your data stays with you</h2>
+      <p>No account, no servers and no tracking. Nothing leaves your device unless you export or back it up yourself.</p>
+    </li>
+    <li>
+      <h2>Pay once, if you like</h2>
+      <p>Everyday budgeting is free. Nokael Plus is available monthly, yearly or as a one-time Lifetime purchase.</p>
+    </li>
+  </ul>
+</main>
+<footer>
+  <p>Made by Nokael</p>
+  <nav aria-label="Legal">
+    <a href="https://mymoney-legal-docs.pages.dev/privacy-policy">Privacy</a>
+    <a href="https://mymoney-legal-docs.pages.dev/terms-of-service">Terms</a>
+  </nav>
+</footer>
+</body>
+</html>

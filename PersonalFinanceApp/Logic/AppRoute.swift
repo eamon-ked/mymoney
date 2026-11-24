@@ -25,9 +25,15 @@ enum AppRoute: Equatable {
     case person(UUID)
     /// How safe to spend is worked out, from the widget's amount
     case breakdown
+    /// Someone's reminder of what you owe them, to add to the app
+    case owe(OweLink)
+    /// A budget someone shared
+    case budget(BudgetLink)
 
     /// A link from a widget or Control Center button
     init?(url: URL) {
+        if let link = OweLink(url: url) { self = .owe(link); return }
+        if let link = BudgetLink(url: url) { self = .budget(link); return }
         switch WidgetLink(url: url) {
         case .breakdown: self = .breakdown
         case .bills: self = .bills

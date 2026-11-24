@@ -64,10 +64,14 @@ extension Redesign {
             case .editDebtPayment: "Edit payment"
             case .entryAsDebtPayment: "Card or loan payment"
             case .debtTerms: "Rate and payment"
-            case .reconcile: "Check against a statement"
+            case .reconcile: "Check the balance"
             case .accountType: "Change type"
-            case .startingAmount: "Starting amount"
+            case .startingAmount: "Starting balance"
             case .finishLoan: "Finish your loan"
+            case .oweLink: "Add what you owe"
+            case .budgetLink: "A shared budget"
+            case .shareBudget: "Share your budget"
+            case .receivedBudget: "Shared with you"
             case .lend(nil, .lend): "Lend money"
             case .lend(_, .lend): "Lend more"
             case .lend(_, .repaid): "They paid you back"
@@ -83,7 +87,7 @@ extension Redesign {
             case .moveMoney: "Move money"
             case .loansInCategory: "Loans in this category"
             case .goal(let id): app.hidesDetails ? "Goal" : app.snapshot.reserves.first { $0.id == id }?.name ?? "Goal"
-            case .reserve(let id, let goal): id == nil ? (goal ? "New savings goal" : "Set money aside") : goal ? "Edit goal" : "Money set aside"
+            case .reserve(let id, let goal): id == nil ? (goal ? "New savings goal" : "Put money aside") : goal ? "Edit goal" : "Money put aside"
             case .goalMoney(_, let adding): adding ? "Add money" : "Take money out"
             case .payday: "Payday"
             case .help: "Help & support"
@@ -121,6 +125,10 @@ extension Redesign {
             case .startingAmount(let id): if let a = app.record(id) { StartingAmountForm(account: a) }
             case .finishLoan(let id): if let a = app.record(id) { FinishLoanForm(loan: a) }
             case .lend(let id, let action): LendForm(person: app.record(id), action: action)
+            case .oweLink(let link): OweLinkForm(link: link)
+            case .budgetLink(let link): SharedBudgetForm(link: link)
+            case .shareBudget(let month, let only): ShareBudgetPicker(month: month, only: only)
+            case .receivedBudget(let id): if let kept = app.receivedBudgets.first(where: { $0.id == id }) { SharedBudgetForm(link: kept.link, kept: kept) }
             case .importStatement(let id): ImportStatement(accountId: id)
             case .newAccount(let loan, let kind, let number): AddAccountForm(startsWithLoan: loan, startKind: kind, startNumber: number)
             case .newCash: AddAccountForm(startsWithLoan: false, startKind: .cash)
@@ -351,7 +359,7 @@ extension Redesign {
             let result = app.safeToSpend
             let safe = max(0, result.amount?.decimal ?? 0)
             let short = max(0, -(result.amount?.decimal ?? 0))
-            Text("A clearer picture of what you can comfortably spend, after your upcoming commitments.")
+            Text("What you can spend after the bills and payments that are coming.")
                 .rdText(.body).foregroundStyle(Theme.muted).lineSpacing(3)
             Pills(options: SafePeriod.allCases.map(\.title), selection: period).padding(.top, 16)
             if app.safePeriod == .date {
@@ -361,11 +369,20 @@ extension Redesign {
                 .padding(.top, 12)
             }
             VStack(spacing: 8) {
-                Text("Safe to spend").rdText(.detail).foregroundStyle(Theme.primary)
-                if result.amount == nil { Text("—").rdText(.display) } else {
+                Text(short > 0 ? "You need more money" : "Safe to spend").rdText(.detail)
+                    .foregroundStyle(short > 0 ? Theme.destructive : Theme.primary)
+                if result.amount == nil { Text("—").rdText(.display) } else if short > 0 {
+                    app.amount(short).rdText(.display).minimumScaleFactor(0.6).lineLimit(1).foregroundStyle(Theme.destructive)
+                } else {
                     app.amount(safe).rdText(.display).minimumScaleFactor(0.6).lineLimit(1)
                 }
-                Text("through \(app.fullDay(result.periodEnd))").rdText(.caption).foregroundStyle(Theme.muted)
+                Text("until \(app.fullDay(result.periodEnd))").rdText(.caption).foregroundStyle(Theme.muted)
+                if result.amount != nil && !app.hidesAmounts {
+                    ListenButton(text: short > 0
+                        ? "You need \(app.money(short)) more to pay your bills \(app.shortByLabel). Nothing is safe to spend for now."
+                        : "You can safely spend \(app.money(safe)) \(app.safePeriodLabel). Money for your bills and payments is already kept back.")
+                        .padding(.top, 4)
+                }
             }
             .frame(maxWidth: .infinity)
             .padding(24)
@@ -380,48 +397,48 @@ extension Redesign {
                 }
                 DetailRow(label: "Total cash", value: app.money(result.spendableTotal))
                 Redesign.hairline
-                DetailRow(label: "Less unpaid commitments", value: app.money(result.obligationsTotal))
+                DetailRow(label: "Minus bills and payments not paid yet", value: app.money(result.obligationsTotal))
                 lines(result.obligations)
                 if !result.reserves.isEmpty {
                     Redesign.hairline
-                    DetailRow(label: "Less money set aside", value: app.money(result.reservesTotal))
+                    DetailRow(label: "Minus money put aside", value: app.money(result.reservesTotal))
                     lines(result.reserves)
                 }
                 if !result.categoryReservations.isEmpty {
                     Redesign.hairline
-                    DetailRow(label: "Less budget kept for essentials", value: app.money(result.categoryReservationsTotal))
+                    DetailRow(label: "Minus budget kept for things you need", value: app.money(result.categoryReservationsTotal))
                     lines(result.categoryReservations)
                 }
                 if result.buffer.isPositive {
                     Redesign.hairline
-                    DetailRow(label: "Less your safety buffer", value: app.money(result.buffer))
+                    DetailRow(label: "Minus extra money kept back", value: app.money(result.buffer))
                 }
                 Redesign.hairline
-                DetailRow(label: "Amount still to cover", value: app.money(short))
+                DetailRow(label: "Money you still need", value: app.money(short))
             }
 
-            Field(label: "Safety buffer (kept back every time)") {
+            Field(label: "Extra money kept back (every time)") {
                 TextField("0", text: $bufferText).keyboardType(.decimalPad)
                     .onSubmit(saveBuffer)
             }
             .padding(.top, 20)
             .onChange(of: bufferText) { saveBuffer() }
 
-            Button { app.open(.reserve(nil, goal: false)) } label: { Label("Set money aside", systemImage: "lock") }
+            Button { app.open(.reserve(nil, goal: false)) } label: { Label("Put money aside", systemImage: "lock") }
                 .buttonStyle(QuietButtonStyle()).padding(.top, 16)
 
             projection.padding(.top, 20)
 
-            Redesign.footnote("Safe to spend never falls below zero. Loan balances aren't cash. Your budget is a plan, so we don't subtract it again on top of these bills.")
+            Redesign.footnote("Loans are not cash, so they are not counted. Your budget is a plan, so it is not taken away a second time.")
                 .padding(.vertical, 20)
-            Button { app.go(.bills) } label: { HStack { Text("Review upcoming bills"); Image(systemName: "arrow.right") } }
+            Button { app.go(.bills) } label: { HStack { Text("See your bills"); Image(systemName: "arrow.right") } }
                 .buttonStyle(PrimaryButtonStyle())
                 .onAppear { bufferText = app.editable(app.store.settings.buffer.decimal) }
         }
 
         private func lines(_ items: [BreakdownItem]) -> some View {
             ForEach(items) { item in
-                HStack { Text(app.hidesDetails ? "Commitment" : item.label); Spacer(); Text(private: app.money(item.amount)) }
+                HStack { Text(app.hidesDetails ? "Bill" : item.label); Spacer(); Text(private: app.money(item.amount)) }
                     .rdText(.caption).monospacedDigit().foregroundStyle(Theme.muted).padding(.horizontal, 8).padding(.vertical, 7)
             }
         }
@@ -430,10 +447,10 @@ extension Redesign {
             let words: [String] = result.statuses.compactMap {
                 switch $0 {
                 case .reliable: nil
-                case .estimated: "Includes estimated bills."
+                case .estimated: "Some bills are about amounts, as they change each time."
                 case .incompleteSetup: "Add an account you spend from to see this."
                 case .stale(let names): app.hidesAccountNames ? "Some balances haven't been checked lately." : "Not checked lately: \(names.joined(separator: ", "))."
-                case .shortfall: "Your commitments are more than your spendable money."
+                case .shortfall: "Your bills and payments are more than the money you can spend."
                 }
             }
             if words.isEmpty {

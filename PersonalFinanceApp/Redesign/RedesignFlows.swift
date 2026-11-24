@@ -177,6 +177,105 @@ extension Redesign {
         }
     }
 
+    /// Why a statement couldn't be read, in plain words, and what to try next
+    struct ImportTrouble: View {
+        let reason: String
+        var tips: [String] = Self.tips
+        var onReport: (() -> Void)?
+        static let backupTips = ["To bring back a backup, go to More, then Backup & your data, then Restore from a backup.",
+                                 "To add payments from your bank, choose the CSV or PDF statement from your bank."]
+        static let tips = ["Download the statement again from your bank's app or website.",
+                           "If your bank offers a CSV file, try that. It is the easiest to read.",
+                           "Choose a statement for this account only, one month at a time."]
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("This statement can't be read", systemImage: "exclamationmark.triangle.fill")
+                    .rdText(.detailStrong).foregroundStyle(Theme.destructive)
+                Text(reason).rdText(.body).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("importReason")
+                Text("What you can do").rdText(.section).padding(.top, 4)
+                ForEach(Array(tips.enumerated()), id: \.offset) { i, tip in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text("\(i + 1)").rdText(.captionStrong).frame(width: 22, height: 22)
+                            .foregroundStyle(Theme.primary).background(Theme.primary.opacity(0.1), in: Circle())
+                        Text(tip).rdText(.detail).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Text("You can always add payments yourself with the + button.").rdText(.caption).foregroundStyle(Theme.muted)
+                ListenButton(text: Redesign.spoken(title: "This statement can't be read. \(reason)", steps: tips,
+                                                   tip: "You can always add payments yourself with the + button."))
+                if let onReport { ReportLink(action: onReport) }
+            }
+            .rdPanel()
+        }
+    }
+
+    /// "Something wrong? Send us a report": opens the report to read before sending
+    struct ReportLink: View {
+        let action: () -> Void
+        var body: some View {
+            Button(action: action) {
+                Label("Send us a report so we can fix it", systemImage: "envelope").labelStyle(TightLabel())
+                    .rdText(.label).foregroundStyle(Theme.primary)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("sendImportReport")
+        }
+    }
+
+    /// The whole report, shown before anything is sent. It goes only by the person's own email.
+    struct ImportReportSheet: View {
+        let review: StatementReview
+        @Environment(\.dismiss) private var dismiss
+        @Environment(\.openURL) private var openURL
+        @State private var bank = ""
+        @State private var noMail = false
+
+        var body: some View {
+            let report = ImportReport.make(review, bank: bank)
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Send us a report").rdText(.heading)
+                        Text("This helps us fix the app so it can read your bank's statements.").rdText(.body)
+                        Label("The report has no names, no account numbers, no amounts and no payments. It only says how the file is laid out and where the app got stuck.",
+                              systemImage: "lock").rdText(.detail).foregroundStyle(Theme.muted)
+                        Field(label: "Your bank's name (if you want)") {
+                            TextField("For example, Emirates NBD", text: $bank).textInputAutocapitalization(.words)
+                                .accessibilityIdentifier("reportBank")
+                        }
+                        Text("This is everything we get:").rdText(.section)
+                        Text(report).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .background(Theme.secondary.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .accessibilityIdentifier("reportText")
+                        if noMail {
+                            Text("No email app is set up. Use Share instead, or copy the report to \(ImportReport.address).")
+                                .rdText(.caption).foregroundStyle(Theme.muted)
+                        }
+                        Button {
+                            guard let url = ImportReport.mailURL(report) else { noMail = true; return }
+                            openURL(url) { opened in if opened { dismiss() } else { noMail = true } }
+                        } label: { Label("Send by email", systemImage: "envelope") }
+                            .buttonStyle(PrimaryButtonStyle())
+                            .accessibilityIdentifier("emailReport")
+                        ShareLink(item: report, subject: Text(ImportReport.subject)) {
+                            Label("Share another way", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(QuietButtonStyle())
+                        Redesign.footnote("Nothing is sent until you send the email yourself.")
+                    }
+                    .padding(20)
+                }
+                .background(Theme.background)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            }
+        }
+    }
+
     private struct ImportReview: View {
         @Bindable var review: StatementReview
         @Environment(AppModel.self) private var app
@@ -184,6 +283,11 @@ extension Redesign {
         @State private var showMatched = false
         @State private var showColumns = false
         @State private var password = ""
+        @State private var reporting = false
+        /// The entry the person tapped Delete on, waiting for them to be sure
+        @State private var deleting: UUID?
+        /// Entries deleted on this screen, so each can be brought back
+        @State private var deleted: [(id: UUID, line: String)] = []
 
         var body: some View {
             VStack(alignment: .leading, spacing: 16) {
@@ -214,6 +318,7 @@ extension Redesign {
                     }
                     ColumnsPicker(review: review, layout: layout) {}
                     Problem(text: review.error)
+                    ReportLink { reporting = true }
                     Button("Choose another file") { choosingFile = true }.rdText(.label).foregroundStyle(Theme.primary)
                         .frame(maxWidth: .infinity)
                 } else {
@@ -228,6 +333,7 @@ extension Redesign {
                 }
             }
             #endif
+            .sheet(isPresented: $reporting) { ImportReportSheet(review: review) }
             .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.commaSeparatedText, .pdf, .plainText, .text]) { result in
                 switch result {
                 case .success(let url): review.load(url)
@@ -239,7 +345,7 @@ extension Redesign {
         @ViewBuilder private var intro: some View {
             IconBox(symbol: "doc.text.magnifyingglass")
             Text("Bring in \(app.hidesAccountNames ? "this account" : review.account?.name ?? "this account")'s statement").rdText(.heading)
-            Text("Download a statement from your bank's website or app as a CSV or PDF file, then choose it here. Rows you've already recorded are recognised and left alone.")
+            Text("Download a statement from your bank's app or website, as a CSV or PDF file. Then choose it here. Payments you already added are not added twice.")
                 .rdText(.body).foregroundStyle(Theme.muted)
             Label("Read on this device. Your statement is never uploaded, and the app never signs in to your bank.", systemImage: "lock")
                 .rdText(.detail).foregroundStyle(Theme.muted)
@@ -262,10 +368,15 @@ extension Redesign {
                 Button("Choose another file") { choosingFile = true }.rdText(.label).foregroundStyle(Theme.primary)
                     .frame(maxWidth: .infinity)
             } else {
-                Button("Choose file") { choosingFile = true }.buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("chooseStatement")
-                Problem(text: review.error)
+                if let error = review.error {
+                    // A backup or other data file isn't the app failing to read a statement, so there's nothing to report
+                    ImportTrouble(reason: error, tips: review.wrongFile == .backup ? ImportTrouble.backupTips : ImportTrouble.tips,
+                                  onReport: review.wrongFile == nil ? { reporting = true } : nil)
+                }
+                Button(review.error == nil ? "Choose file" : "Choose another file") { choosingFile = true }
+                    .buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("chooseStatement")
             }
-            Redesign.explainer("The app works out which column is which from what's in them, in any language. If it picks the wrong ones, you can choose them. The file stays on this device.")
+            Redesign.explainer("The app finds the date, details and amount by itself, in any language. If it gets them wrong, you can choose them.")
         }
 
         private func unlock() {
@@ -279,11 +390,11 @@ extension Redesign {
         private func columnsQuestion(_ layout: StatementLayout) -> String {
             switch layout.question {
             case .outOrIn(let a, let b):
-                return "\(layout.name(a)) and \(layout.name(b)) both hold money, and nothing in the file says which is money out. Pick them below."
+                return "\(layout.name(a)) and \(layout.name(b)) both have amounts. The app can't tell which one is money out. Choose below."
             case .whichAmount:
-                return "Several columns hold amounts, and nothing in the file says which is each row's amount. Pick them below."
+                return "Some columns have amounts. The app can't tell which one is the payment. Choose below."
             case nil:
-                return "The app couldn't tell from what's in the file. Pick them from the examples below."
+                return "The app can't tell which column is which. Look at the examples and choose below."
             }
         }
 
@@ -328,8 +439,9 @@ extension Redesign {
                 Text("Apple Intelligence chose the money columns. Check them under Columns.")
                     .rdText(.caption).foregroundStyle(Theme.muted)
             } else if let check = review.balanceCheck, !check.allAddUp {
-                Text("Some rows don't match the running balance. Check the columns, or rows may be missing from the file.")
+                Text("Some amounts don't match the balance on the statement. Some rows may be read wrong or missing. Check them before you add them.")
                     .rdText(.caption).foregroundStyle(Theme.muted)
+                ReportLink { reporting = true }
             }
             if let layout = review.layout, showColumns {
                 ColumnsPicker(review: review, layout: layout) { showColumns = false }
@@ -416,7 +528,8 @@ extension Redesign {
         /// One entry the statement doesn't show, as a short line, signed the way the statement would show it
         private func gapLine(_ id: UUID) -> String? {
             guard let t = app.transaction(id), let effect = review.effect(of: id) else { return nil }
-            return "\(app.day(t.date)) · \(app.name(of: t)) · \(signed(effect))"
+            // Where it went too ("Sheila", "Groceries"), so a payment the person changed is easy to recognise
+            return "\(app.day(t.date)) · \(app.name(of: t)) · \(app.category(of: t)) · \(signed(effect))"
         }
 
         /// "+AED 69.00" or "−AED 20.00": which way the money went, always spelled out
@@ -429,30 +542,54 @@ extension Redesign {
             if let gaps = review.gaps {
                 let waiting = gaps.waiting.compactMap { id in gapLine(id).map { (id, $0) } }
                 let missing = gaps.missing.compactMap { id in gapLine(id).map { (id, $0) } }
-                if !missing.isEmpty {
+                if !missing.isEmpty || !deleted.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Not on this statement").rdText(.detailStrong)
-                        Redesign.footnote("These are in the app for the statement's dates, but the statement doesn't show them. If one is the same money saved twice, delete it.")
+                        Text("The bank doesn't show these").rdText(.detailStrong)
+                        Redesign.footnote("These are in the app, but not on this statement. Payments can take a few days to reach the bank, so this is often fine. Only delete one if you saved the same payment twice.")
                         ForEach(missing, id: \.0) { id, line in
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(private: line).rdText(.detail)
                                 HStack(spacing: 12) {
-                                    Button("Keep") { review.keep(id) }.buttonStyle(QuietButtonStyle())
+                                    Button("Keep it") { review.keep(id) }.buttonStyle(QuietButtonStyle())
                                         .accessibilityIdentifier("keepGap")
-                                    Button { review.delete(id) } label: { Text("Delete").foregroundStyle(Theme.destructive) }
+                                    Button { deleting = id } label: { Text("Delete").foregroundStyle(Theme.destructive) }
                                         .buttonStyle(QuietButtonStyle())
                                         .accessibilityIdentifier("deleteGap")
                                 }
                             }
                         }
+                        ForEach(deleted, id: \.id) { gone in
+                            HStack(spacing: 12) {
+                                Text(private: "Deleted: \(gone.line)").rdText(.detail).foregroundStyle(Theme.muted)
+                                Spacer(minLength: 0)
+                                Button("Undo") {
+                                    review.undoDelete(gone.id)
+                                    deleted.removeAll { $0.id == gone.id }
+                                }
+                                .buttonStyle(QuietButtonStyle())
+                                .accessibilityIdentifier("undoDeleteGap")
+                            }
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .rdPanel()
+                    .confirmationDialog("Delete this payment?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                                        titleVisibility: .visible, presenting: deleting) { id in
+                        Button("Delete, it's saved twice", role: .destructive) {
+                            let line = gapLine(id)
+                            review.delete(id)
+                            if let line, review.error == nil { deleted.append((id, line)) }
+                            deleting = nil
+                        }
+                        Button("Keep it", role: .cancel) { deleting = nil }
+                    } message: { id in
+                        Text(private: "\(gapLine(id) ?? "")\n\nPayments can take a few days to reach the bank. If you only paid once, keep it.")
+                    }
                 }
                 if !waiting.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Not on the statement yet").rdText(.detailStrong)
-                        Redesign.footnote("Card payments take a few days to post, and the last day may have more since the statement was made. They're left out of the check below.")
+                        Redesign.footnote("Card payments take a few days to reach the bank. The app leaves these out of the check below.")
                         ForEach(waiting, id: \.0) { _, line in Text(private: line).rdText(.detail) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -785,7 +922,7 @@ extension Redesign {
                     .accessibilityIdentifier("captureSiri")
             }
             .rdPanel(padding: 0)
-            Redesign.footnote("Anything Nokael isn't sure of waits on To check for you. A payment that arrives by Apple Pay and by bank message is saved once.")
+            Redesign.footnote("Anything Nokael isn't sure of waits on To do for you. A payment that arrives by Apple Pay and by bank message is saved once.")
                 .padding(.top, 10).padding(.horizontal, 4).padding(.bottom, 24)
             let traces = app.store.captureTraces
             if !traces.isEmpty {
@@ -1148,7 +1285,7 @@ extension Redesign {
             Task {
                 do {
                     let id = try await CaptureService.saveOnItsOwn(trace, in: app.store)
-                    traceProblem = app.attempt("Added. It's on To check so you can look at its account and category.", closing: false,
+                    traceProblem = app.attempt("Added. It's on To do so you can check its account and category.", closing: false,
                                                undo: { try CaptureService.undoSaveOnItsOwn(id, trace: trace, in: app.store) }) {}
                 } catch {
                     traceProblem = StoreError.from(error).errorDescription

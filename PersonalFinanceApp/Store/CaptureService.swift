@@ -348,7 +348,7 @@ enum CaptureService {
         if case .capture(let parsed) = reading, !parsed.merchant.isEmpty { return reading }
         #if canImport(FoundationModels)
         if useAI, #available(iOS 26.0, *), AppleIntelligence.isReady,
-           let ai = try? await MoneyAI.readAlert(message, homeCurrency: store.currency, date: date) {
+           let ai = await withinAITimeLimit { [currency = store.currency] in try await MoneyAI.readAlert(message, homeCurrency: currency, date: date) } {
             var ai = ai
             if !believableName(ai.merchant, in: message) { ai.merchant = "" }
             if case .capture(var parsed) = reading {
@@ -359,6 +359,24 @@ enum CaptureService {
         }
         #endif
         return reading
+    }
+
+    /// Apple Intelligence can take a long time to wake up, and Shortcuts stops an automation that runs too long,
+    /// which loses the message. So it gets a few seconds, then the message is saved without its help.
+    static let aiTimeLimit: Duration = .seconds(4)
+
+    static func withinAITimeLimit<T: Sendable>(_ limit: Duration = aiTimeLimit,
+                                               _ work: @escaping @Sendable () async throws -> T?) async -> T? {
+        let answer = FirstAnswer<T>()
+        return await withCheckedContinuation { (done: CheckedContinuation<T?, Never>) in
+            answer.done = done
+            let job = Task.detached { answer.give((try? await work()) ?? nil) }
+            Task.detached {
+                try? await Task.sleep(for: limit)
+                job.cancel()
+                answer.give(nil)
+            }
+        }
     }
 
     /// A name the AI found is only kept when it's really in the message and says who or where: not the
@@ -378,7 +396,7 @@ enum CaptureService {
         if let parsed, !parsed.merchant.isEmpty { return parsed }
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *), AppleIntelligence.isReady,
-           var ai = try? await MoneyAI.readAlert(message, homeCurrency: homeCurrency, date: date) {
+           var ai = await withinAITimeLimit { try await MoneyAI.readAlert(message, homeCurrency: homeCurrency, date: date) } {
             if !believableName(ai.merchant, in: message) { ai.merchant = "" }
             if var parsed {
                 parsed.merchant = ai.merchant
@@ -469,7 +487,8 @@ enum CaptureService {
         if #available(iOS 26.0, *), !merchant.isEmpty, AppleIntelligence.isReady {
             let examples = history.prefix(40).compactMap { past in snapshot.account(past.categoryId).map { (past.memo, $0.name) } }
             // Only pay is salary: money from friends or a payment app isn't, whatever the guess
-            if let name = try? await MoneyAI.category(for: merchant, options: options.map(\.name), examples: examples),
+            let names = options.map(\.name)
+            if let name = await withinAITimeLimit { try await MoneyAI.category(for: merchant, options: names, examples: examples) },
                !(income && CategoryRules.isSalaryCategory(name) && !CategoryRules.saysSalary(merchant)),
                let found = options.first(where: { $0.name == name }) {
                 return found
@@ -545,5 +564,20 @@ enum CaptureService {
         bytes[8] = (bytes[8] & 0x3F) | 0x80
         return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
                            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
+}
+
+/// Hands back whichever answer comes first, the AI's or the time limit's, and only once
+private final class FirstAnswer<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var given = false
+    var done: CheckedContinuation<T?, Never>?
+
+    func give(_ value: T?) {
+        lock.lock()
+        guard !given, let done else { lock.unlock(); return }
+        given = true
+        lock.unlock()
+        done.resume(returning: value)
     }
 }

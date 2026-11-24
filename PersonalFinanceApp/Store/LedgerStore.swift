@@ -1496,6 +1496,24 @@ final class LedgerStore {
                           for: loanId, paidFrom: fundingId)
     }
 
+    /// A loan from a statement that nothing has been recorded on yet: saying "This is not a loan"
+    /// can take it away without changing any money
+    func canDropUnfinishedLoan(_ loanId: UUID) -> Bool {
+        guard settings.unfinishedLoans.contains(loanId), account(loanId)?.kind == .loan else { return false }
+        return snapshot.entries(touching: loanId).filter { $0.status == .posted }
+            .allSatisfy { $0.kind == .openingBalance && ($0.entry.amount(on: loanId)?.isZero ?? true) }
+    }
+
+    /// "This is not a loan": its payment bill goes, it leaves Home's questions, and the empty account is put away
+    func dropUnfinishedLoan(_ loanId: UUID) throws {
+        guard canDropUnfinishedLoan(loanId), let loan = account(loanId) else {
+            throw StoreError.invalid("Payments are already recorded on it. Change its type instead.")
+        }
+        if loan.debtTerms != nil { try saveDebtTerms(nil, for: loanId, paidFrom: nil) }
+        try updateSettings { $0.unfinishedLoans.removeAll { $0 == loanId } }
+        try discardUnusedAccount(loanId)
+    }
+
     /// "It's a loan": a statement's loan payment starts a loan to finish from Home, with its bill
     func acceptFindingAsLoan(_ finding: StatementFinding, accountId: UUID?) throws {
         let loan = try addUnfinishedLoan(name: "Loan", openingDate: now())

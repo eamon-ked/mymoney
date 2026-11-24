@@ -24,10 +24,10 @@ enum StatementPDF {
 
         var errorDescription: String? {
             switch self {
-            case .unreadable: return "Couldn't open that PDF. Download it again from your bank."
-            case .locked: return "This PDF needs its password."
-            case .nothingFound: return "Couldn't find any transactions in this PDF. If your bank offers a CSV file, use that instead."
-            case .tooLong(let pages): return "This PDF has \(pages) pages. Choose a statement of \(maxPages) pages or fewer, such as one month."
+            case .unreadable: return "This PDF won't open. It may be broken. Download it again from your bank."
+            case .locked: return "This PDF has a password. Type the password your bank gave you for statements."
+            case .nothingFound: return "The app can't find a list of payments in this PDF. It may be a summary, or a photo of a page."
+            case .tooLong(let pages): return "This PDF has \(pages) pages. The app can read up to \(maxPages). Choose a shorter statement, like one month."
             }
         }
     }
@@ -46,13 +46,32 @@ enum StatementPDF {
         return document.page(at: 0)?.string
     }
 
+    /// How a PDF was read, for a problem report: no text from the file, only counts, methods and positions
+    @MainActor final class Trace {
+        var pages = 0
+        /// "text", "drawn" or "scanned"
+        var method = ""
+        /// Share of rows that follow the running balance, for each way of reading (0 to 1)
+        var textShare: Double?
+        var drawnShare: Double?
+        var textRows = 0
+        var drawnRows = 0
+        var scannedTables = 0
+        /// The table's column names and where each sits across the page, from the first page that has them
+        var columns: [(name: String, minX: Int, maxX: Int)] = []
+        /// How many dates lined up on the left of the first page with a table
+        var datesFound = 0
+    }
+
     @MainActor
-    static func grid(from data: Data, password: String?, progress: (Int, Int) -> Void = { _, _ in }) async throws -> [[String]] {
+    static func grid(from data: Data, password: String?, trace: Trace? = nil,
+                     progress: (Int, Int) -> Void = { _, _ in }) async throws -> [[String]] {
         guard let document = PDFDocument(data: data) else { throw Problem.unreadable }
         if document.isLocked {
             guard let password, document.unlock(withPassword: password) else { throw Problem.locked }
         }
         guard document.pageCount > 0 else { throw Problem.unreadable }
+        trace?.pages = document.pageCount
         guard document.pageCount <= maxPages else { throw Problem.tooLong(pages: document.pageCount) }
 
         // A statement made by the bank's system carries its own text: read its table exactly
@@ -64,6 +83,10 @@ enum StatementPDF {
                 progress(index + 1, document.pageCount)
                 await Task.yield()
                 let (rows, found) = textTable(lines, columns: columns)
+                if let trace, trace.columns.isEmpty, let found {
+                    trace.columns = found.map { ($0.name, Int($0.minX), Int($0.maxX)) }
+                    trace.datesFound = rows.count
+                }
                 columns = found ?? columns
                 if grid.isEmpty, let header = columns, !rows.isEmpty { grid.append(header.map(\.name)) }
                 grid += rows
@@ -71,15 +94,21 @@ enum StatementPDF {
             return grid
         }
         var fromText = await table { textLines(on: $0) }
+        trace?.textRows = max(0, fromText.count - 1)
+        trace?.method = "text"
         // PDFKit mixes up the letters of some statements. Where the rows don't follow their own running
         // balance, the page's drawing instructions are read instead, and kept when they do add up.
         let asRead = balanceShare(fromText)
+        trace?.textShare = asRead
         if asRead < 0.95 {
             let drawn = await table { StatementPDFDrawn.textLines(on: $0) }
             let asDrawn = balanceShare(drawn)
-            if drawn.count > 1, asDrawn >= 0.9, asDrawn > asRead { fromText = drawn }
+            trace?.drawnShare = asDrawn
+            trace?.drawnRows = max(0, drawn.count - 1)
+            if drawn.count > 1, asDrawn >= 0.9, asDrawn > asRead { fromText = drawn; trace?.method = "drawn" }
         }
         if fromText.count > 1 { return fromText }
+        trace?.method = "scanned"
 
         // A scanned statement: Vision reads the picture of each page
         var tables: [[String]] = []
@@ -94,6 +123,7 @@ enum StatementPDF {
                 tables += found
             }
         }
+        trace?.scannedTables = tables.count
         let grid = tables.isEmpty ? withHeader(lines) : dropRepeatedHeaders(tables)
         guard grid.count > 1 else { throw Problem.nothingFound }
         return grid
@@ -233,7 +263,7 @@ enum StatementPDF {
     }
 
     /// A date at the start of a piece of text: 11/11/2026, 2026-11-11, 11 Nov 2026, 11-Nov-26, Nov 11, 2026
-    static let leadingDate = #"^(\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}|\d{4}[/.\-]\d{1,2}[/.\-]\d{1,2}|\d{1,2}[ \-][A-Za-z]{3,9}\.?[ \-]\d{2,4}|[A-Za-z]{3,9}\.? \d{1,2},? \d{4})"#
+    static let leadingDate = #"^(\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}|\d{4}[/.\-]\d{1,2}[/.\-]\d{1,2}|\d{1,2}[ \-][A-Za-z]{3,9}\.?[ \-]\d{2,4}|[A-Za-z]{3,9}\.? \d{1,2},? \d{4}|\d{1,2}(?:[Jj][Aa][Nn]|[Ff][Ee][Bb]|[Mm][Aa][Rr]|[Aa][Pp][Rr]|[Mm][Aa][Yy]|[Jj][Uu][Nn]|[Jj][Uu][Ll]|[Aa][Uu][Gg]|[Ss][Ee][Pp]|[Oo][Cc][Tt]|[Nn][Oo][Vv]|[Dd][Ee][Cc])\d{2}(?:\d{2})?(?!\d))"#
 
     /// A piece that's a value (a date, an amount, a reference) rather than a column's name
     private static func isValue(_ text: String) -> Bool {
@@ -356,11 +386,20 @@ enum StatementPDF {
                 placed[i] = centers.indices.min { abs(centers[$0] - r.midX) < abs(centers[$1] - r.midX) }
             }
         }
-        let body = pieces.indices.map { (line: pieces[$0].line, column: placed[$0]!) }
+        var body = pieces.indices.map { (line: pieces[$0].line, column: placed[$0]!) }
 
         // Each row holds a date in the date column
         let placedDates = body.filter { p in dates.contains { $0.rect == p.line.rect } }.map(\.column)
         let dateColumn = Dictionary(grouping: placedDates, by: { $0 }).max { $0.value.count < $1.value.count }?.key ?? 0
+        // The date column holds only the dates, lined up on their left edge. Text that starts clear of them,
+        // to the right, belongs to the next column: a description whose name sits centred far to its right
+        // ("Details" on Emirates NBD), or a date inside it ("03-07-2026 VALUE DATE"), which never starts a row.
+        let datesEnd = dates.map(\.rect.maxX).max()!
+        if dateColumn + 1 < columns.count {
+            for i in body.indices where body[i].column == dateColumn && body[i].line.rect.minX > datesEnd + 2 {
+                body[i].column = dateColumn + 1
+            }
+        }
         func startsRow(_ p: (line: TextLine, column: Int)) -> Bool { p.column == dateColumn && isDate(p.line.text) }
         for c in columns.indices { columns[c].holdsDates = c == dateColumn }
         guard body.contains(where: startsRow) else { return ([], columns) }
@@ -524,7 +563,7 @@ enum StatementPDF {
 
     // MARK: - Text lines
 
-    private static let datePattern = #"^(\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}|\d{4}-\d{2}-\d{2}|\d{1,2}[ \-][A-Za-z]{3,9}[ \-]\d{2,4})"#
+    private static let datePattern = #"^(\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}|\d{4}-\d{2}-\d{2}|\d{1,2}[ \-][A-Za-z]{3,9}[ \-]\d{2,4}|\d{1,2}(?:[Jj][Aa][Nn]|[Ff][Ee][Bb]|[Mm][Aa][Rr]|[Aa][Pp][Rr]|[Mm][Aa][Yy]|[Jj][Uu][Nn]|[Jj][Uu][Ll]|[Aa][Uu][Gg]|[Ss][Ee][Pp]|[Oo][Cc][Tt]|[Nn][Oo][Vv]|[Dd][Ee][Cc])\d{2}(?:\d{2})?(?!\d))"#
     private static let amountPattern = #"(\(?-?[\d][\d,.' ]*[.,]\d{2}\)?(?:\s?(?:CR|DR|Cr|Dr))?-?)$"#
 
     /// Lines that start with a date and end with one or more amounts, split into

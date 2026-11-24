@@ -223,7 +223,7 @@ extension Redesign {
                         Choice(value: $policy, options: RolloverPolicy.allCases) { $0.label }
                     }
                     ToggleRow(title: "Keep unspent money out of safe to spend",
-                              detail: "For essentials like groceries: what's left in the budget stays set aside.", isOn: $reserve)
+                              detail: "For things you need, like groceries. Any money left in this category stays put aside.", isOn: $reserve)
                     if let editing, app.snapshot.holdsLoans(editing.id) || group == "Bills" {
                         Button("Choose the loans in it") { app.open(.loansInCategory(editing.id)) }
                             .rdText(.label).foregroundStyle(Theme.primary).frame(minHeight: 44)
@@ -371,16 +371,24 @@ extension Redesign {
                 app.amount(goal.amount.decimal).rdText(.balance)
                 Text(private: "saved of \(app.money(goal.target ?? .zero(app.currency)))").rdText(.caption).foregroundStyle(Theme.muted).padding(.top, 4)
                 ProgressBar(value: p?.fraction ?? 0).padding(.top, 20)
-                if let p { Text(private: GoalRow.advice(p, app: app)).rdText(.caption).foregroundStyle(Theme.muted).padding(.top, 10) }
+                if let p {
+                    Text(private: GoalRow.advice(p, goal: goal, app: app)).rdText(.caption).foregroundStyle(Theme.muted).padding(.top, 10)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .rdPanel(padding: 20)
             DetailCard {
                 if let p { DetailRow(label: "Still to save", value: app.money(p.remaining)) }
                 DetailRow(label: "Reach it by", value: goal.targetDate.map { app.fullDay($0) } ?? "No date")
                 if case .needsPerMonth(let m, let months)? = p?.status {
-                    DetailRow(label: "Each month", value: "\(app.money(m)) for \(months) month\(months == 1 ? "" : "s")")
+                    if let plan = app.snapshot.paydayPlan(for: goal) {
+                        DetailRow(label: "Each payday", value: "\(app.money(plan.amount)) for \(plan.count) payday\(plan.count == 1 ? "" : "s")")
+                        DetailRow(label: "Next payday", value: app.day(plan.next))
+                    } else {
+                        DetailRow(label: "Each month", value: "\(app.money(m)) for \(months) month\(months == 1 ? "" : "s")")
+                    }
                 }
-                DetailRow(label: "Kept in", value: app.accountLabel(goal.accountId))
+                DetailRow(label: "Money is in", value: app.accountLabel(goal.accountId))
             }
             .padding(.top, 20)
             VStack(spacing: 12) {
@@ -392,7 +400,7 @@ extension Redesign {
                     .rdText(.label).foregroundStyle(Theme.primary).frame(maxWidth: .infinity, minHeight: 44)
             }
             .padding(.top, 24)
-            Redesign.footnote("Money in a goal stays in its account but isn't counted as safe to spend.").padding(.top, 12)
+            Redesign.footnote("The money stays in \(app.accountLabel(goal.accountId)). A goal only marks it, so it won't count towards Safe to spend. On payday, tap I got my salary to add to it.").padding(.top, 12)
         }
     }
 
@@ -412,26 +420,42 @@ extension Redesign {
         @State private var confirmRelease = false
 
         var body: some View {
+            let kept = accountId.map { app.accountLabel($0) } ?? "the account"
             VStack(alignment: .leading, spacing: 16) {
-                Field(label: "Name") { TextField(hasTarget ? "e.g. Holiday" : "e.g. Emergency fund", text: $name).accessibilityIdentifier("goalName") }
-                AmountBox(label: hasTarget ? "Saved so far, in \(app.currency)" : "Amount set aside, in \(app.currency)", text: $amount,
+                if hasTarget {
+                    Text("A goal marks money that is already in your account, so it won't count towards Safe to spend. You add to it each payday.")
+                        .rdText(.body).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                }
+                Field(label: hasTarget ? "What are you saving for?" : "Name") {
+                    TextField(hasTarget ? "e.g. Holiday" : "e.g. Emergency fund", text: $name).accessibilityIdentifier("goalName")
+                }
+                AccountChoice(label: "Which account is the money in?", selection: $accountId, accounts: app.moneyAccounts)
+                if editing == nil, let accountId {
+                    Text(private: "\(app.accountLabel(accountId)) has \(app.money(Money.max(app.snapshot.freeToSetAside(in: accountId), .zero(app.currency)))) not put aside yet.")
+                        .rdText(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                }
+                AmountBox(label: hasTarget ? "How much is already there for this? In \(app.currency)" : "Amount to put aside, in \(app.currency)", text: $amount,
                           autofocus: false, identifier: "goalSaved")
-                AccountChoice(label: "Kept in", selection: $accountId, accounts: app.moneyAccounts)
+                if hasTarget {
+                    Text("You can only put aside money that is already in \(kept). Nothing moves. Leave it empty to start from zero.")
+                        .rdText(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                }
                 ToggleRow(title: "Saving towards a target", isOn: $hasTarget)
                 if hasTarget {
-                    Field(label: "Target") { TextField("0", text: $target).keyboardType(.decimalPad).accessibilityIdentifier("goalTarget") }
-                    ToggleRow(title: "By a date", isOn: $hasDate)
-                    if hasDate { Field(label: "Date") { DatePicker("", selection: $date, in: Date()..., displayedComponents: .date).labelsHidden() } }
+                    Field(label: "How much do you need?") { TextField("0", text: $target).keyboardType(.decimalPad).accessibilityIdentifier("goalTarget") }
+                    ToggleRow(title: "By a date", detail: "Then the app shows how much to save each payday.", isOn: $hasDate)
+                    if hasDate { Field(label: "By when?") { DatePicker("", selection: $date, in: Date()..., displayedComponents: .date).labelsHidden() } }
+                } else {
+                    Redesign.footnote("The money stays in your account. It won't count towards Safe to spend. You can only put aside money that is already in this account.")
                 }
-                Redesign.footnote("It stays in the account, but isn't counted as safe to spend. You can't set aside more than the account holds.")
                 Problem(text: problem)
                 Button("Save", action: save).buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("saveGoal")
                 if let editing {
-                    Button(editing.isGoal ? "Delete goal (keeps the money)" : "Release this money") { confirmRelease = true }
+                    Button(editing.isGoal ? "Delete goal (keeps the money)" : "Make this money available") { confirmRelease = true }
                         .buttonStyle(QuietButtonStyle())
-                        .confirmationDialog("Release \(editing.name)?", isPresented: $confirmRelease, titleVisibility: .visible) {
-                            Button("Release", role: .destructive) {
-                                problem = app.attempt("Released. The money is spendable again.") { try app.store.releaseReserve(editing.id) }
+                        .confirmationDialog("Make \(editing.name) available?", isPresented: $confirmRelease, titleVisibility: .visible) {
+                            Button("Make available", role: .destructive) {
+                                problem = app.attempt("Done. It counts towards Safe to spend again.") { try app.store.releaseReserve(editing.id) }
                             }
                         } message: { Text("The money stays in the account and counts as safe to spend again.") }
                 }
@@ -448,6 +472,11 @@ extension Redesign {
                 } else {
                     hasTarget = asGoal
                     accountId = app.moneyAccounts.first { $0.kind == .savings }?.id ?? app.moneyAccounts.first?.id
+                    // A date is what turns a goal into a plan: a year from now until they choose
+                    if asGoal {
+                        hasDate = true
+                        date = app.snapshot.calendar.date(byAdding: .year, value: 1, to: app.snapshot.today) ?? Date()
+                    }
                 }
             }
         }
@@ -465,7 +494,7 @@ extension Redesign {
             guard !title.isEmpty else { problem = "Give it a name."; return }
             let reserve = Reserve(id: editing?.id ?? UUID(), name: title, amount: value, accountId: accountId, target: goalTarget,
                                   targetDate: hasTarget && hasDate ? app.snapshot.endOfDay(date) : nil)
-            problem = app.attempt(hasTarget ? "Goal saved." : "Money set aside.") { try app.store.saveReserve(reserve) }
+            problem = app.attempt(hasTarget ? "Goal saved." : "Money put aside.") { try app.store.saveReserve(reserve) }
         }
     }
 
@@ -487,30 +516,59 @@ extension Redesign {
             let afterBills = free - bills
             VStack(alignment: .leading, spacing: 16) {
                 AmountBox(label: "Amount in \(app.currency)", text: $amount, identifier: "goalAmount")
-                if adding, case .needsPerMonth(let m, _)? = s.progress(of: goal)?.status {
+                if adding, let plan = s.paydayPlan(for: goal) {
+                    Button("Use this payday's amount (\(app.money(plan.amount)))") { amount = MoneyFormat.editable(plan.amount) }
+                        .rdText(.captionStrong).foregroundStyle(Theme.primary)
+                } else if adding, case .needsPerMonth(let m, _)? = s.progress(of: goal)?.status {
                     Button("Use this month's amount (\(app.money(m)))") { amount = MoneyFormat.editable(m) }
                         .rdText(.captionStrong).foregroundStyle(Theme.primary)
                 }
                 if adding {
-                    Redesign.footnote("\(app.accountLabel(goal.accountId)) has \(app.money(Money.max(free, .zero(app.currency)))) not yet set aside\(bills.isPositive ? ", and \(app.money(bills)) of bills waiting on it." : ".")")
+                    if app.moneyAccounts.contains(where: { $0.id != goal.accountId }) {
+                        VStack(spacing: 0) {
+                            whereChoice(false, "The money is already in \(app.accountLabel(goal.accountId))", "Nothing moves. It is marked for this goal.")
+                            Redesign.hairline
+                            whereChoice(true, "Move money from another account", "The app records the move into \(app.accountLabel(goal.accountId)).")
+                        }
+                        .rdPanel(padding: 0)
+                        .accessibilityIdentifier("goalMoneyWhere")
+                    }
+                    Redesign.footnote("\(app.accountLabel(goal.accountId)) has \(app.money(Money.max(free, .zero(app.currency)))) not put aside yet\(bills.isPositive ? ". \(app.money(bills)) of bills will come out of it." : ".")")
                     if let entered = app.parse(amount), !move, entered > afterBills {
                         Text(private: "That's more than is free after bills (\(app.money(afterBills))). Those bills could come up short.")
                             .rdText(.caption).foregroundStyle(Theme.warm)
                     }
-                    ToggleRow(title: "Move it from another account",
-                              detail: move ? "Records a transfer into \(app.accountLabel(goal.accountId)) and sets it aside." : "Use this when the money is already there.",
-                              isOn: $move)
                     if move {
                         AccountChoice(label: "From", selection: $fundingId, accounts: app.moneyAccounts.filter { $0.id != goal.accountId })
                         Field(label: "Date") { DatePicker("", selection: $date, in: ...Date(), displayedComponents: .date).labelsHidden() }
                     }
                 } else {
-                    Redesign.footnote("\(app.money(goal.amount)) saved. What you take out stays in \(app.accountLabel(goal.accountId)) and becomes spendable.")
+                    Redesign.footnote("\(app.money(goal.amount)) saved. What you take out stays in \(app.accountLabel(goal.accountId)). It counts towards Safe to spend again.")
                 }
                 Problem(text: problem)
                 Button(adding ? "Add" : "Take out", action: save).buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("saveGoalMoney")
             }
             .onAppear { fundingId = app.moneyAccounts.first { $0.id != goal.accountId }?.id }
+        }
+
+        /// One of the two answers to "where is this money?"
+        private func whereChoice(_ moving: Bool, _ title: String, _ detail: String) -> some View {
+            Button { withAnimation(.snappy) { move = moving } } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: move == moving ? "largecircle.fill.circle" : "circle")
+                        .foregroundStyle(move == moving ? Theme.primary : Theme.muted)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).rdText(.detail)
+                        Text(detail).rdText(.caption).foregroundStyle(Theme.muted)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(14)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(move == moving ? .isSelected : [])
         }
 
         private func save() {

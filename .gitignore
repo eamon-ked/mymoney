@@ -115,3 +115,6 @@ supabase/.temp/
 .Trashes
 ehthumbs.db
 Thumbs.db
+
+# Cloudflare Wrangler cache
+.wrangler/

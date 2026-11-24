@@ -152,6 +152,33 @@ struct AccountNumberTests {
         #expect(store.account(current.id)?.accountNumber == "55501234640001")
     }
 
+    @Test func aCardPaymentMadeIntoALoanStillWaitsForTheBankAndADeleteCanBeUndone() throws {
+        _ = try post("SALARY", 1000, day: 1)
+        _ = try post("GROCER SHOP", -100, day: 2)
+        let twice = try post("Moved to savings", -20, day: 2)
+        // Paid with Apple Pay the day before the statement ends, then marked as money lent to a friend
+        let groceries = try #require(store.snapshot.expenseCategories.first { $0.name == "Groceries" })
+        let day2 = calendar.date(from: DateComponents(year: 2026, month: 11, day: 2, hour: 13))!
+        let paid = try store.postCaptured(EntryFactory.expense(Self.aed(45), from: current.info, category: groceries.info,
+                                                               date: day2, memo: "Supermarket", key: UUID()),
+                                          source: .applePay, cardHint: nil, needsReview: false)
+        let friend = try store.createAccount(name: "Friend", kind: .lent, opening: Self.aed(0), openingDate: day2)
+        let loan = try store.replace(paid, with: EntryFactory.transfer(Self.aed(45), from: current.info, to: friend.info,
+                                                                         date: day2, memo: "Supermarket"))
+
+        let review = StatementReview(accountId: current.id, store: store)
+        review.load("Date,Description,Amount,Balance\n01/11/2026,SALARY,1000.00,1000.00\n02/11/2026,GROCER SHOP,-100.00,900.00\n03/11/2026,TAXI,-10.00,890.00\n",
+                    named: "statement.csv")
+        let gaps = try #require(review.gaps)
+        #expect(gaps.waiting == [loan])
+        #expect(gaps.missing == [twice])
+
+        review.delete(twice)
+        #expect(review.gaps?.missing.isEmpty == true)
+        review.undoDelete(twice)
+        #expect(review.error == nil && review.gaps?.missing == [twice])
+    }
+
     @Test func matchingTheStatementNeverCorrectsAwayAPendingPayment() throws {
         _ = try post("SALARY", 1000, day: 1)
         let groceries = try #require(store.snapshot.expenseCategories.first { $0.name == "Groceries" })

@@ -36,8 +36,10 @@ extension Redesign {
 
         private func message(_ owed: Money) -> String {
             let due = person.owedBackBy.map { " by \(app.fullDay($0))" } ?? ""
+            let link = OweLink(amount: owed.decimal, currency: owed.currency, name: app.store.settings.displayName,
+                               payBackBy: person.owedBackBy)
             return "Hi \(person.name), a friendly reminder about the \(app.money(owed, revealed: true)) you owe me. "
-                + "Could you pay it back\(due)? Thanks!\n\nKept track of with Nokael Money: \(Redesign.appStoreLink.absoluteString)"
+                + "Could you pay it back\(due)? Thanks!\n\nTap to add it to your Nokael Money: \(link.url.absoluteString)"
         }
     }
 
@@ -96,6 +98,129 @@ extension Redesign {
             let renderer = ImageRenderer(content: self)
             renderer.scale = 3
             return renderer.uiImage.map { Image(uiImage: $0) } ?? Image(systemName: "leaf")
+        }
+    }
+}
+
+extension Redesign {
+    /// Opened from the link in someone's reminder: adds what you owe them, once you say it's right.
+    /// The link holds the whole amount, so a newer reminder brings the total up to date rather than adding again.
+    struct OweLinkForm: View {
+        let link: OweLink
+        @Environment(AppModel.self) private var app
+        @State private var personId: UUID?
+        @State private var newName = ""
+        @State private var amount = ""
+        @State private var problem: String?
+        @State private var loaded = false
+
+        private var sameCurrency: Bool { link.currency == app.currency }
+        private var linkAmount: String { MoneyFormat.string(Money(link.amount, currency: link.currency)) }
+        private var who: String { link.name.isEmpty ? "Someone" : link.name }
+        private var chosen: LedgerAccountRecord? { app.record(personId) }
+        /// What you already owe the chosen person in the app
+        private var owedNow: Decimal {
+            guard let chosen else { return 0 }
+            return max(-app.snapshot.balance(chosen.id).decimal, 0)
+        }
+        private var change: OweLink.Change? {
+            guard let value = app.parse(amount), value.isPositive else { return nil }
+            return OweLink.change(owedNow: owedNow, linkSays: value.decimal)
+        }
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(who) says you owe them \(linkAmount).").rdText(.title)
+                    if let due = link.payBackBy {
+                        Text("Pay it back by \(app.fullDay(due)).").rdText(.detail).foregroundStyle(Theme.muted)
+                    }
+                }
+                Field(label: "Who is it?") {
+                    Choice(value: $personId, options: [nil] + app.lent.map { Optional($0.id) }) { id in
+                        id.map { app.accountLabel($0) } ?? "Someone new"
+                    }
+                }
+                if personId == nil {
+                    Field(label: "Their name") {
+                        TextField("e.g. Sam", text: $newName).accessibilityIdentifier("owePersonName")
+                    }
+                }
+                AmountBox(label: "What you owe them in all, in \(app.currency)", text: $amount, autofocus: false, identifier: "oweAmount")
+                if !sameCurrency {
+                    Redesign.explainer("They wrote \(linkAmount). Your app uses \(app.currency), so enter it in \(app.currency).")
+                }
+                if let chosen, owedNow > 0 {
+                    Redesign.explainer("You already owe \(app.accountLabel(chosen.id)) \(app.money(owedNow)) in the app.")
+                }
+                Redesign.footnote(footnote)
+                Problem(text: problem)
+                Button(buttonTitle, action: save)
+                    .buttonStyle(PrimaryButtonStyle())
+                    .accessibilityIdentifier("saveOweLink")
+                Button("Not now") { app.close() }
+                    .buttonStyle(QuietButtonStyle())
+            }
+            .onAppear(perform: load)
+        }
+
+        private var buttonTitle: String {
+            switch change {
+            case .same: "Done"
+            case .lower: "Lower what I owe"
+            case .add where owedNow > 0: "Add to what I owe"
+            default: "Add what I owe"
+            }
+        }
+
+        private var footnote: String {
+            let name = chosen.map { app.accountLabel($0.id) } ?? (newName.isEmpty ? "them" : newName)
+            switch change {
+            case .add(let more) where owedNow > 0:
+                return "Adds \(app.money(more)), so you owe \(name) \(amountText) in all. Your account balances stay as they are."
+            case .lower(let less):
+                return "Lowers what you owe \(name) by \(app.money(less)), to \(amountText). Your account balances stay as they are."
+            case .same:
+                return "This is already in your app. Nothing changes."
+            default:
+                return "Shows that you owe \(name) this money. Your account balances stay as they are."
+            }
+        }
+
+        private var amountText: String { app.parse(amount).map { app.money($0) } ?? "" }
+
+        private func load() {
+            guard !loaded else { return }
+            loaded = true
+            let name = link.name.lowercased()
+            personId = name.isEmpty ? nil : app.lent.first { app.accountLabel($0.id).lowercased() == name }?.id
+            newName = link.name
+            if sameCurrency { amount = MoneyFormat.editable(Money(link.amount, currency: link.currency)) }
+        }
+
+        private func save() {
+            guard let value = app.parse(amount), value.isPositive else { problem = "Enter what you owe them."; return }
+            let name = newName.trimmingCharacters(in: .whitespaces)
+            if chosen == nil && name.isEmpty { problem = "Add their name."; return }
+            let change = OweLink.change(owedNow: owedNow, linkSays: value.decimal)
+            guard change != .same else { app.close(); return }
+            var savedId: UUID?
+            problem = app.attempt("Saved. It shows under People.") {
+                let person = try chosen ?? app.store.lentAccount(named: name)
+                switch change {
+                case .add(let more):
+                    try app.store.changeOwed(app.money(from: more).negated, person: person.id, date: app.today,
+                                             memo: "Owed to \(person.name), from their reminder")
+                case .lower(let less):
+                    try app.store.changeOwed(app.money(from: less), person: person.id, date: app.today,
+                                             memo: "Lowered to match \(person.name)'s reminder")
+                case .same:
+                    break
+                }
+                if let due = link.payBackBy, due >= app.today { try app.store.setOwedBackBy(due, for: person.id) }
+                savedId = person.id
+            }
+            if problem == nil, let savedId { app.open(.account(savedId)) }
         }
     }
 }

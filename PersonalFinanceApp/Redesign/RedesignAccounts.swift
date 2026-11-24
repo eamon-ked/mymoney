@@ -51,6 +51,14 @@ extension Redesign {
                             .rdText(.caption).foregroundStyle(Theme.muted).padding(.top, 4)
                     }
                     if let record { Text(checkedLine(record)).rdText(.caption).foregroundStyle(Theme.muted).padding(.top, 2) }
+                    if isNew, !app.owedNotSet(account.id), account.kind != .lent, app.store.openingEntry(for: account.id) != nil {
+                        Button(account.isLiability ? "Amount wrong? Fix it" : "Balance wrong? Fix it") {
+                            app.open(.startingAmount(account.id))
+                        }
+                        .rdText(.captionStrong).foregroundStyle(Theme.primary)
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("fixBalance")
+                    }
                     if !account.isLiability && account.kind != .lent && record?.spendable == true {
                         HStack(alignment: .top) {
                             figure(app.money(account.balance), "Total balance")
@@ -121,6 +129,13 @@ extension Redesign {
             } message: { Text(archiveWarning) }
         }
 
+        /// Added in the last two weeks, or with little in it: the time a typed balance is most often wrong
+        private var isNew: Bool {
+            guard let opening = app.store.openingEntry(for: account.id) else { return false }
+            let days = app.snapshot.calendar.dateComponents([.day], from: opening.date, to: app.snapshot.today).day ?? 0
+            return days < 14 || app.snapshot.entries(touching: account.id).count < 10
+        }
+
         private func checkedLine(_ r: LedgerAccountRecord) -> String {
             if let d = r.lastReconciledAt { return "Checked against a statement \(d.formatted(.relative(presentation: .named)))" }
             if let d = app.snapshot.lastConfirmed[r.id] { return "Last entry \(d.formatted(.relative(presentation: .named)))" }
@@ -177,7 +192,7 @@ extension Redesign {
                 }
                 if r.kind != .loan || r.onBudget {
                     ToggleRow(title: "Part of my budget",
-                              detail: r.kind == .creditCard ? "Spending on the card counts in your budget." : "Money here can be given a job in Budget.",
+                              detail: r.kind == .creditCard ? "Spending on the card counts in your budget." : "You can plan this money in Budget.",
                               isOn: setting(r, \.onBudget))
                 }
             }
@@ -230,13 +245,13 @@ extension Redesign {
 
         @ViewBuilder private func moreMenu(_ r: LedgerAccountRecord?) -> some View {
             if account.kind.holdsMoney || account.isLiability {
-                Button("Check against a statement") { app.open(.reconcile(account.id)) }
+                Button("Check the balance") { app.open(.reconcile(account.id)) }
                 Button("Import a statement") { app.open(.importStatement(account.id)) }
                     .accessibilityIdentifier("importStatement")
             }
             Button("Change type") { app.open(.accountType(account.id)) }
             if app.store.openingEntry(for: account.id) != nil {
-                Button("Fix starting amount") { app.open(.startingAmount(account.id)) }
+                Button("Fix starting balance") { app.open(.startingAmount(account.id)) }
             }
             Button("Rename and settings") { section = "Details" }
             if account.archived {
@@ -281,7 +296,7 @@ extension Redesign {
             let s = app.snapshot
             let item = s.paymentItem(for: debt.id)
             VStack(alignment: .leading, spacing: 0) {
-                SectionHeading(title: "Terms", action: debt.debtTerms == nil ? "Add" : "Edit") { app.open(.debtTerms(debt.id)) }
+                SectionHeading(title: debt.kind == .creditCard ? "Card details" : "Loan details", action: debt.debtTerms == nil ? "Add" : "Edit") { app.open(.debtTerms(debt.id)) }
                     .padding(.top, 24)
                 if let terms = debt.debtTerms {
                     DetailCard {
@@ -292,9 +307,9 @@ extension Redesign {
                         DetailRow(label: "Next payment", value: app.fullDay(s.nextPaymentDate(for: debt)))
                     }
                     if let payoff = s.payoff(for: debt) {
-                        SectionHeading(title: "Payoff").padding(.top, 24)
+                        SectionHeading(title: "When will it be paid off?").padding(.top, 24)
                         DetailCard { payoffRows(payoff) }
-                        planner(terms)
+                        planner(terms, payoff: payoff)
                     }
                 } else {
                     Button { app.open(.debtTerms(debt.id)) } label: {
@@ -303,8 +318,8 @@ extension Redesign {
                     .buttonStyle(.plain)
                 }
                 Redesign.footnote(debt.kind == .creditCard
-                    ? "Available credit is money you can borrow, not cash you own. This balance is excluded from safe to spend."
-                    : "This is money you owe, not available cash. Unpaid repayments are already included in your upcoming commitments.")
+                    ? "Credit you could still use is borrowed money, not cash you have. It isn't counted in Safe to spend."
+                    : "This is money you owe, not cash you have. Payments not made yet are already counted in your bills and payments.")
                     .padding(.top, 16).padding(.horizontal, 4)
             }
         }
@@ -313,38 +328,110 @@ extension Redesign {
             switch payoff {
             case .alreadyPaidOff: DetailRow(label: "Status", value: "Paid off")
             case .paidOff(let months, let last, let interest, let final):
-                DetailRow(label: "Debt-free", value: last.formatted(.dateTime.month(.wide).year()))
+                DetailRow(label: "Paid off in", value: last.formatted(.dateTime.month(.wide).year()))
                 DetailRow(label: "Payments left", value: "\(months)")
-                DetailRow(label: "Interest still to pay", value: app.money(interest))
+                DetailRow(label: "Interest you will still pay", value: app.money(interest))
                 DetailRow(label: "Last payment", value: app.money(final))
             case .never(let interest):
-                Redesign.footnote("The payment doesn't cover the \(app.money(interest)) of interest added each month, so what you owe never falls. Pay more to bring it down.")
+                Redesign.footnote("Your payment is too small. Each month \(app.money(interest)) of interest is added, and your payment does not cover it. So the loan never gets smaller. Pay more each month.")
                     .padding(.vertical, 14)
             case .beyondHorizon:
-                Redesign.footnote("At this payment it takes more than 50 years to pay off.").padding(.vertical, 14)
+                Redesign.footnote("At this payment it takes more than 50 years to pay off. Pay more each month.").padding(.vertical, 14)
             }
         }
 
-        @ViewBuilder private func planner(_ terms: DebtTerms) -> some View {
+        /// Paying more each month: ready amounts to tap, and the loan now against the loan with more
+        @ViewBuilder private func planner(_ terms: DebtTerms, payoff: Payoff) -> some View {
             if app.isPlus {
-                Field(label: "Pay extra each month") {
-                    TextField("0", text: $extraText).keyboardType(.decimalPad).accessibilityIdentifier("extraPayment")
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Pay a little more each month").rdText(.section)
+                        Text("You finish sooner, and you pay less interest.")
+                            .rdText(.body).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 8) {
+                        ForEach(Self.extraChoices(for: terms.monthlyPayment), id: \.self) { amount in
+                            let chosen = app.parse(extraText) == amount
+                            Button { extraText = MoneyFormat.editable(amount) } label: {
+                                Text(private: "+ \(app.money(amount))")
+                                    .rdText(.captionStrong).lineLimit(1).minimumScaleFactor(0.7)
+                                    .foregroundStyle(chosen ? Theme.background : Theme.primary)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(chosen ? Theme.primary : Theme.primary.opacity(0.08), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("extraChoice")
+                        }
+                    }
+                    Field(label: "Or type how much more, in \(app.currency)") {
+                        TextField("0", text: $extraText).keyboardType(.decimalPad).accessibilityIdentifier("extraPayment")
+                    }
+                    if let extra = app.parse(extraText), extra.isPositive {
+                        compare(now: payoff, more: app.snapshot.payoff(for: debt, extra: extra), extra: extra, terms: terms)
+                    }
                 }
+                .padding(16)
+                .background(Theme.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .padding(.top, 16)
-                if let extra = app.parse(extraText), extra.isPositive,
-                   case .paidOff(let m0, _, let i0, _)? = app.snapshot.payoff(for: debt),
-                   case .paidOff(let m1, _, let i1, _)? = app.snapshot.payoff(for: debt, extra: extra) {
-                    Text(private: "Paid off \(m0 - m1) month\(m0 - m1 == 1 ? "" : "s") sooner, with \(app.money(i0 - i1)) less interest.")
-                        .rdText(.detail).foregroundStyle(Theme.primary).padding(.top, 8)
-                }
             } else {
                 Button { app.open(.paywall(.payoffPlanner)) } label: {
-                    HStack { Text("See what paying extra saves"); PlusTag(); Spacer(); Image(systemName: "chevron.right") }
+                    HStack { Text("See how to finish sooner"); PlusTag(); Spacer(); Image(systemName: "chevron.right") }
                         .rdText(.detail).foregroundStyle(Theme.primary).frame(minHeight: 44)
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 8)
             }
+        }
+
+        /// Two short columns, then the difference in one sentence, then how to start
+        @ViewBuilder private func compare(now: Payoff, more: Payoff?, extra: Money, terms: DebtTerms) -> some View {
+            if case .paidOff(let m0, let d0, let i0, _) = now, case .paidOff(let m1, let d1, let i1, _)? = more {
+                HStack(alignment: .top, spacing: 10) {
+                    column("Now", "\(app.money(terms.monthlyPayment)) a month", d0, i0, strong: false)
+                    column("With \(app.money(extra)) more", "\(app.money(terms.monthlyPayment + extra)) a month", d1, i1, strong: true)
+                }
+                let months = m0 - m1
+                if months > 0 || i0 > i1 {
+                    Text(private: "You finish \(months) month\(months == 1 ? "" : "s") sooner and save \(app.money(i0 - i1)).")
+                        .rdText(.detailStrong).foregroundStyle(Theme.primary).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("extraResult")
+                }
+                Button("Change my monthly payment") { app.open(.debtTerms(debt.id)) }
+                    .buttonStyle(QuietButtonStyle())
+                Text("This only shows what would happen. Nothing changes until you change your payment, or pay more.")
+                    .rdText(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            } else if case .paidOff(_, let d1, _, _)? = more {
+                Text(private: "With \(app.money(extra)) more each month, it is paid off in \(d1.formatted(.dateTime.month(.wide).year())).")
+                    .rdText(.detailStrong).foregroundStyle(Theme.primary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+
+        private func column(_ title: String, _ payment: String, _ date: Date, _ interest: Money, strong: Bool) -> some View {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).rdText(.captionStrong).foregroundStyle(strong ? Theme.primary : Theme.muted)
+                Text(private: payment).rdText(.caption).foregroundStyle(Theme.muted)
+                Text(date.formatted(.dateTime.month(.abbreviated).year())).rdText(.stat)
+                Text(private: "Interest \(app.money(interest))").rdText(.caption).foregroundStyle(Theme.muted)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.background, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(strong ? Theme.primary : Theme.border))
+        }
+
+        /// About a tenth, a quarter and a half of the payment, as round amounts: 1, 2 or 5 times a power of ten
+        static func extraChoices(for payment: Money) -> [Money] {
+            let p = NSDecimalNumber(decimal: payment.decimal).doubleValue
+            guard p > 0 else { return [] }
+            var seen: [Double] = []
+            for share in [0.1, 0.25, 0.5] {
+                let x = p * share
+                let power = pow(10, floor(log10(x)))
+                let step = [1.0, 2.0, 5.0, 10.0].min { abs($0 * power - x) < abs($1 * power - x) }! * power
+                if step >= 1, !seen.contains(step) { seen.append(step) }
+            }
+            return seen.map { Money(Decimal($0), currency: payment.currency) }
         }
     }
 }
@@ -803,7 +890,7 @@ extension Redesign {
                     }
                 }
                 Problem(text: problem)
-                Button(check?.matches == false ? "Correct and confirm" : "Confirm", action: confirm)
+                Button(check?.matches == false ? "Save balance" : "Confirm", action: confirm)
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(check == nil)
             }
@@ -871,15 +958,16 @@ extension Redesign {
         @Environment(AppModel.self) private var app
         @State private var amount = ""
         @State private var problem: String?
+        @State private var askBelowZero = false
 
         var body: some View {
             let liability = account.kind.isLiability
             let opening = app.store.openingEntry(for: account.id)?.entry.amount(on: account.id) ?? .zero(app.currency)
             let entered = app.parse(amount).map { liability ? $0.negated : $0 }
             VStack(alignment: .leading, spacing: 16) {
-                Text("What \(app.accountLabel(account.id)) \(liability ? "owed" : "held") when you added it. Fix it if it was typed wrong; everything since stays as it is.")
+                Text("How much \(app.accountLabel(account.id)) \(liability ? "owed" : "had") when you added it. Change it if it was typed wrong. Everything after stays the same.")
                     .rdText(.body).foregroundStyle(Theme.muted)
-                AmountBox(label: "Starting amount in \(app.currency)", text: $amount, identifier: "startingAmount")
+                AmountBox(label: "Starting balance in \(app.currency)", text: $amount, identifier: "startingAmount")
                 if let entered {
                     let now = app.snapshot.balance(account.id) - opening + entered
                     DetailCard { DetailRow(label: liability ? "You'll owe now" : "Balance now", value: app.money(liability ? now.negated : now)) }
@@ -887,15 +975,29 @@ extension Redesign {
                 Problem(text: problem)
                 Button("Save") {
                     guard let entered else { problem = "Enter the amount."; return }
-                    problem = app.attempt("Starting amount fixed.") { try app.store.correctOpeningBalance(account.id, to: entered) }
+                    let now = app.snapshot.balance(account.id) - opening + entered
+                    if !liability && now.isNegative { askBelowZero = true; return }
+                    save(entered)
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .accessibilityIdentifier("saveStartingAmount")
+            }
+            .confirmationDialog("Is that right?", isPresented: $askBelowZero, titleVisibility: .visible) {
+                Button("Yes") { if let entered { save(entered) } }
+                Button("Change it", role: .cancel) {}
+            } message: {
+                if let entered {
+                    Text("This means \(app.accountLabel(account.id)) is \(app.money((app.snapshot.balance(account.id) - opening + entered).magnitude)) below zero.")
+                }
             }
             .onAppear {
                 let opening = app.store.openingEntry(for: account.id)?.entry.amount(on: account.id) ?? .zero(app.currency)
                 amount = MoneyFormat.editable(opening.magnitude, emptyWhenZero: true)
             }
+        }
+
+        private func save(_ entered: Money) {
+            problem = app.attempt("Starting balance fixed.") { try app.store.correctOpeningBalance(account.id, to: entered) }
         }
     }
 
@@ -914,7 +1016,11 @@ extension Redesign {
                 Field(label: "Name") {
                     TextField(loan.name, text: $name).accessibilityIdentifier("loanName")
                 }
-                AmountBox(label: "Still owed today in \(app.currency)", text: $owed, identifier: "loanOwed")
+                Text("How much do you still have to pay back?").rdText(.section)
+                    .fixedSize(horizontal: false, vertical: true)
+                AmountBox(label: "Still to pay back, in \(app.currency)", text: $owed, identifier: "loanOwed")
+                Text("This is not your bank balance. Look for \u{201C}left to pay\u{201D} on your loan statement or bank app.")
+                    .rdText(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 Field(label: "Interest rate, % a year (optional)") {
                     TextField("e.g. 4.5", text: $rate).keyboardType(.decimalPad)
                 }
@@ -925,12 +1031,24 @@ extension Redesign {
                         if let item { DetailRow(label: "Paid from", value: app.accountLabel(item.accountId)) }
                     }
                 }
-                Text("From your loan statement or banking app: what's left to pay, not the original loan. Payments already recorded stay as they are.")
+                Text("Payments already recorded stay as they are.")
                     .rdText(.caption).foregroundStyle(Theme.muted).lineSpacing(3)
                 Problem(text: problem)
                 Button("Save", action: save)
                     .buttonStyle(PrimaryButtonStyle())
                     .accessibilityIdentifier("finishLoan")
+                if app.store.canDropUnfinishedLoan(loan.id) {
+                    Button("This is not a loan") {
+                        problem = app.attempt("Loan removed.") {
+                            try app.store.dropUnfinishedLoan(loan.id)
+                        }
+                    }
+                    .buttonStyle(QuietButtonStyle())
+                    .accessibilityIdentifier("notALoan")
+                } else {
+                    Text("Not a loan? Open it from Accounts, tap More, then Change type.")
+                        .rdText(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
 

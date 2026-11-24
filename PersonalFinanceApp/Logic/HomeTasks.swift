@@ -90,7 +90,9 @@ enum HomeTask: Identifiable {
         let waiting = snapshot.entries().filter(\.needsReview).count
         if waiting > 0 { tasks.append(.review(count: waiting)) }
 
-        if snapshot.setupComplete && !snapshot.expenseCategories.isEmpty {
+        // While Start here still has "Plan your month" to come, it asks this itself
+        let planningOnCard = snapshot.startPlan.map { !$0.steps.contains { $0.step == .budget && $0.done } } ?? false
+        if snapshot.setupComplete && !snapshot.expenseCategories.isEmpty && !planningOnCard {
             let unplanned = snapshot.budget.availableToAllocate(month: month)
             if !unplanned.isZero { tasks.append(.unplanned(unplanned)) }
         }
@@ -105,7 +107,9 @@ enum HomeTask: Identifiable {
 
         if needsBackup(snapshot) { tasks.append(.backup(neverSaved: snapshot.settings.lastBackupAt == nil)) }
 
-        // Last: what's still missing from the picture, until it's added or turned down
+        // Last: what's still missing from the picture, until it's added or turned down.
+        // The Start here card asks the same, so these wait while it shows.
+        guard snapshot.startPlan == nil else { return tasks }
         if snapshot.hasAccounts, snapshot.nextIncomeDate == nil, !findings.contains(where: { $0.kind == .pay }),
            !skipped.contains("setUp-payday") {
             tasks.append(.setUp(.payday))
@@ -143,5 +147,33 @@ enum HomeTask: Identifiable {
         guard snapshot.entries().count >= 5 else { return false }
         guard let last = snapshot.settings.lastBackupAt else { return true }
         return (snapshot.calendar.dateComponents([.day], from: last, to: snapshot.today).day ?? 0) > 30
+    }
+}
+
+// MARK: - Start here
+
+extension FinanceSnapshot {
+    /// Marks kept with the turned-down findings, so no new setting is needed and backups carry them
+    static let startHereOn = "startHere-on", startHereHidden = "startHere-hidden", startHereBalance = "startHere-balance"
+
+    /// What someone new has done so far. Saying "Not for me" to payday or bills counts as done.
+    var startFacts: StartFacts {
+        let marks = Set(settings.dismissedFindings)
+        let month = monthKey
+        return StartFacts(
+            balanceChecked: marks.contains(Self.startHereBalance) || accountRecords.contains { $0.lastReconciledAt != nil },
+            hasPayday: nextIncomeDate != nil || marks.contains("setUp-payday"),
+            hasBills: items.contains { $0.direction == .outflow } || marks.contains("setUp-bills"),
+            hasSpending: entries().contains { ![.openingBalance, .reconciliation, .adjustment].contains($0.kind) },
+            hasBudget: budgetCategories.contains { budget.line($0.id, month: month).allocated.isPositive },
+            hasGoal: !goals.isEmpty)
+    }
+
+    /// The card on Home, only for people who set up with it, until they finish or hide it
+    var startPlan: StartPlan? {
+        let marks = Set(settings.dismissedFindings)
+        guard setupComplete, marks.contains(Self.startHereOn), !marks.contains(Self.startHereHidden) else { return nil }
+        let plan = GettingStarted.plan(startFacts)
+        return plan.isFinished ? nil : plan
     }
 }

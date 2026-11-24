@@ -60,6 +60,28 @@ final class StatementReview {
     private(set) var balances: StatementBalances?
     /// The file's column names and the app's guess at which is which
     private(set) var layout: StatementLayout?
+    /// For a problem report, never shown or saved: what kind of file it was, and where reading stopped
+    private(set) var fileKind = ""
+    private(set) var fileBytes = 0
+    /// A short code for what went wrong ("unreadableDate", "nothingFound"…); nil when the file was read
+    private(set) var failure: String?
+    /// The row the reading stopped at, counting from 1 after the column names
+    private(set) var failedRow: Int?
+    /// A file that isn't a statement at all, such as one of the app's own backups: nothing for a report to help with
+    private(set) var wrongFile: WrongFile?
+
+    enum WrongFile: Equatable { case backup, data }
+
+    /// A backup or other data file, which the picker lets through because it's text
+    static func wrongFile(_ text: String) -> WrongFile? {
+        let start = text.drop { $0.isWhitespace || $0 == "\u{FEFF}" }.first
+        guard start == "{" || start == "[",
+              (try? JSONSerialization.jsonObject(with: Data(text.utf8))) != nil else { return nil }
+        return text.contains("\"\(Backup.format)\"") ? .backup : .data
+    }
+    /// The table as the app saw it, kept in memory so a report can describe its shape
+    @ObservationIgnored private(set) var seenText: String?
+    @ObservationIgnored private(set) var pdfTrace: StatementPDF.Trace?
     /// The person's own choice of columns; nil uses the app's guess
     var columns: StatementColumns? {
         didSet {
@@ -91,6 +113,7 @@ final class StatementReview {
     }
 
     private var snapshot: FinanceSnapshot { store.snapshot }
+    var appCurrency: String { store.currency }
     var account: LedgerAccountRecord? { snapshot.account(accountId) }
 
     /// Rows not recorded yet
@@ -117,16 +140,29 @@ final class StatementReview {
     func load(_ url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        fileKind = url.pathExtension.lowercased()
+        wrongFile = nil
         guard let data = try? Data(contentsOf: url) else {
-            error = "Couldn't read that file."
+            error = "This file can't be read. Choose a CSV or PDF statement from your bank."
+            failure = "fileWontOpen"
             return
         }
+        fileBytes = data.count
         if StatementPDF.isPDF(data) {
+            fileKind = "pdf"
             Task { await loadPDF(data, named: url.lastPathComponent, password: nil) }
             return
         }
         guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
-            error = "Couldn't read that file."
+            error = "This file can't be read. Choose a CSV or PDF statement from your bank."
+            failure = "notText"
+            return
+        }
+        if let wrong = Self.wrongFile(text) {
+            wrongFile = wrong
+            failure = wrong == .backup ? "backupFile" : "dataFile"
+            error = wrong == .backup ? "This is a Nokael Money backup, not a bank statement."
+                                     : "This file is not a bank statement."
             return
         }
         load(text, named: url.lastPathComponent)
@@ -135,10 +171,15 @@ final class StatementReview {
     /// A PDF statement: its tables become rows, then the same review as a CSV
     func loadPDF(_ data: Data, named name: String, password: String?) async {
         error = nil
+        failure = nil
+        fileKind = "pdf"
+        fileBytes = data.count
         reading = "Reading the statement…"
         defer { reading = nil }
+        let trace = StatementPDF.Trace()
+        pdfTrace = trace
         do {
-            let grid = try await StatementPDF.grid(from: data, password: password) { page, pages in
+            let grid = try await StatementPDF.grid(from: data, password: password, trace: trace) { page, pages in
                 self.reading = pages > 1 ? "Reading page \(page) of \(pages)…" : "Reading the statement…"
             }
             lockedPDF = nil
@@ -152,9 +193,18 @@ final class StatementReview {
             lockedPDF = data
             fileName = name
             needsPassword = true
-            if password != nil { error = "That password didn't open it. Try again." }
+            if password != nil {
+                error = "That password is wrong. Try again. Use the password for statements, not your bank login."
+                failure = "wrongPassword"
+            }
         } catch {
-            self.error = (error as? LocalizedError)?.errorDescription ?? "Couldn't read that PDF."
+            self.error = (error as? LocalizedError)?.errorDescription ?? "This PDF can't be read."
+            switch error as? StatementPDF.Problem {
+            case .unreadable: failure = "pdfWontOpen"
+            case .nothingFound: failure = "nothingFound"
+            case .tooLong(let pages): failure = "tooLong(\(pages) pages)"
+            case .locked, nil: failure = "pdfError"
+            }
         }
     }
 
@@ -166,6 +216,8 @@ final class StatementReview {
 
     func load(_ text: String, named name: String) {
         fileName = name
+        seenText = text
+        if fileKind.isEmpty { fileKind = (name as NSString).pathExtension.lowercased() }
         fileText = text
         ownNumber = StatementImport.accountNumber(in: text)
         fileCurrency = StatementImport.currency(in: text)
@@ -197,6 +249,8 @@ final class StatementReview {
             balanceCheck = StatementImport.balanceCheck(fileText, currency: store.currency, columns: chosen, calendar: store.calendar)
             error = nil
             needsColumns = false
+            failure = nil
+            failedRow = nil
         } catch {
             rows = []
             balanceCheck = nil
@@ -207,7 +261,16 @@ final class StatementReview {
             // Columns the app couldn't tell apart, or a choice that doesn't read: the person can choose again
             let canChoose = layout != nil && (columns != nil || error as? ImportError == .unrecognisedColumns)
             needsColumns = canChoose
-            self.error = canChoose && columns == nil ? nil : (error as? LocalizedError)?.errorDescription ?? "Couldn't read that file."
+            self.error = canChoose && columns == nil ? nil : (error as? LocalizedError)?.errorDescription ?? "This file can't be read. Choose a CSV or PDF statement from your bank."
+            switch error as? ImportError {
+            case .empty: failure = "empty"; failedRow = nil
+            case .unrecognisedColumns: failure = "unrecognisedColumns"; failedRow = nil
+            case .unreadableDate(let row, _): failure = "unreadableDate"; failedRow = row
+            case .unreadableAmount(let row, _): failure = "unreadableAmount"; failedRow = row
+            case .damaged: failure = "damaged"; failedRow = nil
+            case nil: failure = "readError"; failedRow = nil
+            }
+            if canChoose { failure = "needsColumns(" + (failure ?? "") + ")" }
             if !canChoose { self.fileText = nil }
             return
         }
@@ -417,7 +480,7 @@ final class StatementReview {
     /// A statement in another currency: its amounts can't be added as this account's money
     var currencyProblem: String? {
         guard let theirs = fileCurrency, let account, theirs != account.currency else { return nil }
-        return "This statement is in \(theirs), but \(account.name) is in \(account.currency). Nokael Money doesn't convert between currencies, so it can't be added here."
+        return "This statement is in \(theirs), but \(account.name) is in \(account.currency). The app can't change one currency into another, so these payments can't be added here."
     }
 
     func add() {
@@ -505,8 +568,10 @@ final class StatementReview {
             let card = record.cardHint.map { !$0.hasPrefix("account ") } ?? false
             let size = record.lines.filter { $0.accountId == accountId }
                 .map { Money(minorUnits: $0.minorUnits, currency: $0.currency) }.sum(store.currency)
+            // Paid by card, it reaches the bank days later, even when the person then called it a loan
+            // to someone or a move to another account
             return StatementGaps.Candidate(id: record.id, date: record.date, size: size, automatic: record.sourceRaw != nil,
-                                           cardPurchase: record.kind == .expense && (card || record.source == .applePay))
+                                           cardPurchase: size.isNegative && (card || record.source == .applePay))
         }
         return StatementGaps.find(candidates, matched: onStatement, firstDay: balances.firstDay, lastDay: balances.lastDay,
                                   calendar: store.calendar)
@@ -564,7 +629,12 @@ final class StatementReview {
 
     /// An entry the statement doesn't show was a mistake
     func delete(_ entryId: UUID) {
-        do { try store.void(entryId) } catch { self.error = StoreError.from(error).errorDescription }
+        do { try store.void(entryId, reason: "Deleted while checking a statement") } catch { self.error = StoreError.from(error).errorDescription }
+    }
+
+    /// Brings back an entry deleted here by mistake
+    func undoDelete(_ entryId: UUID) {
+        do { try store.restore(entryId) } catch { self.error = StoreError.from(error).errorDescription }
     }
 
     /// The statement is for a different account number than the one saved for this account
@@ -573,7 +643,7 @@ final class StatementReview {
               !AccountNumber.agrees(saved, ownNumber) else { return nil }
         let theirs = AccountNumber.shortEnding(ownNumber, among: [saved])
         let ours = AccountNumber.shortEnding(saved, among: [ownNumber])
-        return "This statement is for account ••\(theirs), but \(account?.name ?? "this account") is ••\(ours). Check it's the right account before adding."
+        return "This statement is for account ••\(theirs), but \(account?.name ?? "this account") is ••\(ours). Check it's the right account before you add it."
     }
 
     /// The same row of the same statement always gets the same key, so a

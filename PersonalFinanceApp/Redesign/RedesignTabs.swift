@@ -106,7 +106,7 @@ extension Redesign {
                             } else {
                                 app.amount(account.shown).rdText(.figure)
                                     .padding(.top, 6)
-                                Text(account.isLiability ? "Outstanding balance" : account.caption)
+                                Text(account.isLiability ? "Still to pay" : account.caption)
                                     .rdText(.caption).foregroundStyle(muted)
                             }
                         }
@@ -248,6 +248,8 @@ extension Redesign {
 
         var body: some View {
             let tasks = HomeTask.all(app.snapshot)
+            // While Start here shows, empty sections stay out of the way; they come back once they have something in them
+            let starting = app.snapshot.startPlan != nil
             VStack(alignment: .leading, spacing: 26) {
                 VStack(alignment: .leading, spacing: 8) {
                     Button { app.open(.breakdown) } label: { hero }.buttonStyle(.plain)
@@ -255,13 +257,13 @@ extension Redesign {
                         .overlay(alignment: .topTrailing) { PrivacyToggle().padding(.top, 6).padding(.trailing, 6) }
                     HStack(spacing: 8) {
                         mini("Current cash", "wallet.bifold", app.cash)
-                        mini("Reserved", "doc.text", app.reserved)
+                        mini("Kept back", "doc.text", app.reserved)
                     }
                     if app.shortfall > 0 {
                         Button { app.go(.bills) } label: {
                             HStack(alignment: .top, spacing: 8) {
-                                Image(systemName: "info.circle")
-                                Text("Review your upcoming bills to see what can move.")
+                                Image(systemName: "calendar")
+                                Text("See which bills")
                                     // Two lines either way, so hiding the amount doesn't pull the page up
                                     .lineLimit(2, reservesSpace: true)
                                 Spacer()
@@ -273,9 +275,11 @@ extension Redesign {
                     }
                 }
 
+                if let plan = app.snapshot.startPlan { StartHereCard(plan: plan) }
+
                 if !tasks.isEmpty {
                     VStack(alignment: .leading, spacing: 0) {
-                        SectionHeading(title: "Needs you", action: tasks.count > 3 ? (allTasks ? "Show fewer" : "Show \(tasks.count - 3) more") : nil) {
+                        SectionHeading(title: "To do", action: tasks.count > 3 ? (allTasks ? "Show fewer" : "Show \(tasks.count - 3) more") : nil) {
                             withAnimation(.snappy) { allTasks.toggle() }
                         }
                         Divided(items: Array(tasks.prefix(allTasks ? tasks.count : 3))) { TaskRow(task: $0) }
@@ -283,6 +287,7 @@ extension Redesign {
                     }
                 }
 
+                if !(starting && app.bills.isEmpty) {
                 VStack(alignment: .leading, spacing: 0) {
                     SectionHeading(title: "Upcoming Bills", action: "See all") { app.go(.bills) }
                         .accessibilityIdentifier("seeAllBills")
@@ -295,6 +300,7 @@ extension Redesign {
                         }
                     }
                     .rdPanel(padding: 14)
+                }
                 }
 
                 if !app.pinned.isEmpty {
@@ -330,12 +336,14 @@ extension Redesign {
                     .rdPanel(padding: 14)
                 }
 
-                VStack(alignment: .leading, spacing: 0) {
-                    SectionHeading(title: "Recent Activity", action: "See all") { app.show(.activity) }
-                    if app.transactions.isEmpty {
-                        EmptyNote(text: "Nothing recorded yet. Tap + to add what you spent or received.")
-                    } else {
-                        Divided(items: Array(app.transactions.prefix(3))) { TransactionRow(t: $0) }
+                if !(starting && app.transactions.isEmpty) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        SectionHeading(title: "Recent Activity", action: "See all") { app.show(.activity) }
+                        if app.transactions.isEmpty {
+                            EmptyNote(text: "Nothing added yet. Tap + to add money you spent or got.")
+                        } else {
+                            Divided(items: Array(app.transactions.prefix(3))) { TransactionRow(t: $0) }
+                        }
                     }
                 }
             }
@@ -343,14 +351,14 @@ extension Redesign {
 
         private var hero: some View {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Safe to spend \(app.safePeriodLabel)").rdText(.detailStrong)
+                Text(app.setupComplete && app.shortfall > 0 ? "You need more money" : "Safe to spend \(app.safePeriodLabel)").rdText(.detailStrong)
                     // Room for the eye, which sits over the card's corner
                     .frame(minHeight: 18)
                 HStack(spacing: 10) {
                     if app.setupComplete {
-                        // Short of money shows as a negative figure, never as a calm zero
+                        // Short of money shows the amount still needed in red, never as a calm zero
                         if app.shortfall > 0 {
-                            app.amount(-app.shortfall).rdText(.display).minimumScaleFactor(0.6).lineLimit(1)
+                            app.amount(app.shortfall).rdText(.display).minimumScaleFactor(0.6).lineLimit(1)
                                 .foregroundStyle(Theme.destructive)
                         } else {
                             app.amount(app.safe).rdText(.display).minimumScaleFactor(0.6).lineLimit(1)
@@ -362,9 +370,9 @@ extension Redesign {
                 }
                 .padding(.top, 10)
                 Text(!app.setupComplete ? "Add an account you spend from to see this."
-                     : app.shortfall > 0 ? "Short of what's coming up. Nothing is safe to spend until it's covered."
+                     : app.shortfall > 0 ? "You need this much more to pay your bills \(app.shortByLabel). Nothing is safe to spend for now."
                      : app.snapshot.nextIncomeDate == nil ? "Until the end of the month. Add your payday for a truer number."
-                     : "Your commitments are covered. This is yours to spend.")
+                     : "Your bills and payments are covered. You can spend this.")
                     .rdText(.caption).lineSpacing(3).frame(maxWidth: 250, alignment: .leading).padding(.top, 10)
                 HStack(spacing: 3) { Text("View breakdown"); Image(systemName: "chevron.right") }
                     .rdText(.captionStrong).padding(.top, 12)
@@ -389,6 +397,122 @@ extension Redesign {
                 .background(Theme.secondary.opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(.plain)
+        }
+    }
+
+    /// For someone new: how far along they are, and the one thing to do next
+    struct StartHereCard: View {
+        @Environment(AppModel.self) private var app
+        let plan: StartPlan
+        @State private var all = false
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 0) {
+                SectionHeading(title: "Start here", action: all ? "Show less" : "See all steps") {
+                    withAnimation(.snappy) { all.toggle() }
+                }
+                .accessibilityIdentifier("startHereSteps")
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text("\(plan.doneCount) of \(plan.required) done").rdText(.captionStrong).foregroundStyle(Theme.muted)
+                        Spacer()
+                        Button("Hide") {
+                            try? app.store.updateSettings { $0.dismissedFindings.append(FinanceSnapshot.startHereHidden) }
+                        }
+                        .rdText(.caption).foregroundStyle(Theme.muted)
+                        .frame(minWidth: 44, minHeight: 32)
+                        .accessibilityIdentifier("hideStartHere")
+                    }
+                    ProgressView(value: Double(plan.doneCount), total: Double(plan.required)).tint(Theme.primary)
+                    if all {
+                        ForEach(plan.steps, id: \.step) { item in
+                            Button { open(item.step) } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(item.done ? Theme.primary : Theme.muted)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(title(item.step) + (item.step.isOptional ? " (if you want)" : ""))
+                                            .rdText(.detail).strikethrough(item.done, color: Theme.muted)
+                                        if !item.done { Text(detail(item.step)).rdText(.caption).foregroundStyle(Theme.muted) }
+                                    }
+                                    Spacer()
+                                    if !item.done { Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.muted) }
+                                }
+                                .fixedSize(horizontal: false, vertical: true)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(item.done)
+                        }
+                    } else if let next = plan.next {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Next: \(title(next))").rdText(.section)
+                            Text(detail(next)).rdText(.body).foregroundStyle(Theme.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                            ListenButton(text: "Next step: \(title(next)). \(detail(next)) Tap \(button(next)).")
+                                .padding(.top, 4)
+                        }
+                        Button(button(next)) { open(next) }
+                            .buttonStyle(PrimaryButtonStyle())
+                            .accessibilityIdentifier("startHereNext")
+                        if next == .spending {
+                            Button("Bring in a bank statement") { app.open(.importStatement(nil)) }
+                                .buttonStyle(QuietButtonStyle())
+                        } else if next == .balance {
+                            Button("It's right") {
+                                try? app.store.updateSettings { $0.dismissedFindings.append(FinanceSnapshot.startHereBalance) }
+                            }
+                            .buttonStyle(QuietButtonStyle())
+                        }
+                    }
+                }
+                .rdPanel(padding: 16)
+            }
+        }
+
+        private func title(_ s: StartStep) -> String {
+            switch s {
+            case .balance: "Check your balance"
+            case .payday: "Add your payday"
+            case .bills: "Add your bills"
+            case .spending: "Add what you spend"
+            case .budget: "Plan your month"
+            case .saving: "Start saving"
+            }
+        }
+
+        private func detail(_ s: StartStep) -> String {
+            switch s {
+            case .balance: "Make sure the money in your account is right."
+            case .payday: "Then the app knows how long your money must last."
+            case .bills: "Rent, phone, internet. The app keeps money ready for them."
+            case .spending: "Type it in, or bring in a bank statement."
+            case .budget: "Choose how much to spend on food, transport and more."
+            case .saving: "Keep some of your money for something you want."
+            }
+        }
+
+        private func button(_ s: StartStep) -> String {
+            switch s {
+            case .balance: "Check it"
+            case .payday: "Add payday"
+            case .bills: "Add a bill"
+            case .spending: "Add something you spent"
+            case .budget: "Open Budget"
+            case .saving: "Start a goal"
+            }
+        }
+
+        private func open(_ s: StartStep) {
+            switch s {
+            case .balance:
+                if let first = app.accounts.first(where: { $0.kind.holdsMoney }) { app.open(.reconcile(first.id)) }
+            case .payday: app.open(.payday)
+            case .bills: app.open(.entry(.bill))
+            case .spending: app.open(.entry(.expense))
+            case .budget: app.go(.budget)
+            case .saving: app.open(.reserve(nil, goal: true))
+            }
         }
     }
 
@@ -518,7 +642,7 @@ extension Redesign {
             case .sameBills(let a, let b):
                 let names = app.hidesDetails ? "Two bills" : "\(a.name) and \(b.name)"
                 return ("doc.on.doc", .alert, "Is this the same bill twice?",
-                        "\(names) are both \(app.money(a.amount)), due \(app.day(nextDue(a))) and \(app.day(nextDue(b))). Kept twice, the money is set aside twice.")
+                        "\(names) are both \(app.money(a.amount)), due \(app.day(nextDue(a))) and \(app.day(nextDue(b))). If you keep both, the money is put aside twice.")
             case .payday(let item, _):
                 return ("arrow.down.left", .green, "Payday? Got your \(app.hidesDetails ? "salary" : item.name.lowercased())",
                         "Record it, plan this month's budget and top up your goals in one go.")
@@ -534,7 +658,7 @@ extension Redesign {
             case .unplanned(let m):
                 return m.isNegative
                     ? ("exclamationmark.circle", .alert, "You've planned \(app.money(m.magnitude)) more than you have", "Lower a budget so the plan fits your money.")
-                    : ("leaf", .green, "\(app.money(m)) not planned yet", "Give it a job in your budget, or keep it as spare.")
+                    : ("leaf", .green, "\(app.money(m)) not planned yet", "Plan it in your budget, or keep it as spare.")
             case .person(let p, let balance, let due):
                 let name = app.accountLabel(p.id)
                 let amount = app.money(balance.magnitude)
@@ -575,7 +699,7 @@ extension Redesign {
                         "Safe to spend runs to the end of the month until it knows when you're paid.")
             case .setUp(.bills):
                 return ("doc.text", .green, "Add your regular bills",
-                        "Rent, phone, a loan: they're set aside before you see what's safe to spend.")
+                        "Rent, phone, a loan. The app keeps money ready for them.")
             }
         }
 
@@ -662,7 +786,7 @@ extension Redesign {
                     Button { app.open(.breakdown) } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "info.circle")
-                            Text(private: app.shortfall > 0 ? "\(app.money(app.shortfall)) short of what's coming up" : "\(app.money(app.safe)) safe to spend")
+                            Text(private: app.shortfall > 0 ? "You need \(app.money(app.shortfall)) more for your bills" : "\(app.money(app.safe)) safe to spend")
                             Image(systemName: "chevron.right")
                         }
                         .rdText(.caption).foregroundStyle(Theme.primary)
@@ -786,6 +910,9 @@ extension Redesign {
             }
             .buttonStyle(.plain)
             .contextMenu {
+                if Redesign.sharedPlan(category) > 0 {
+                    Button("Share…", systemImage: "square.and.arrow.up") { app.open(.shareBudget(month: app.month, only: category.id)) }
+                }
                 if app.record(category.id)?.systemRole == nil {
                 Button("Turn off \(category.name)", systemImage: "eye.slash") {
                     app.attempt("\(category.name) turned off. Turn it back on from Choose categories.", closing: false) {
@@ -866,6 +993,7 @@ extension Redesign {
                     .padding(.vertical, 24)
                     .padding(.horizontal, 4)
 
+                    if planned { ShareBudget().padding(.bottom, 16) }
                     if !planned && previousPlanned {
                         Button("Copy last month's plan") {
                             app.attempt("Last month's budget copied.", closing: false) { try app.store.copyPlan(from: previous, to: app.month) }
@@ -893,6 +1021,7 @@ extension Redesign {
                 }
 
                 SavingsSection().padding(.top, 28)
+                ReceivedBudgetsSection().padding(.top, 28)
             }
         }
 
@@ -956,7 +1085,7 @@ extension Redesign {
                     Spacer()
                     Menu {
                         Button("Savings goal") { newGoal() }
-                        Button("Money set aside") { app.open(.reserve(nil, goal: false)) }
+                        Button("Put money aside") { app.open(.reserve(nil, goal: false)) }
                     } label: {
                         Text("Add").rdText(.detail).foregroundStyle(Theme.primary).frame(minHeight: 32)
                     }
@@ -969,7 +1098,7 @@ extension Redesign {
                             Image(systemName: "flag").font(.system(size: 22, weight: .light)).foregroundStyle(Theme.primary)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("Start a savings goal").rdText(.cardTitle)
-                                Text("Save towards something, and see what to put aside each month.").rdText(.caption).foregroundStyle(Theme.muted)
+                                Text("Keep the money in an account. Then mark it for a goal here.").rdText(.caption).foregroundStyle(Theme.muted)
                             }
                             Spacer()
                             Image(systemName: "chevron.right").font(.footnote)
@@ -990,8 +1119,8 @@ extension Redesign {
                                 HStack(spacing: 12) {
                                     IconBox(symbol: "lock", small: true)
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(app.hidesDetails ? "Set aside" : reserve.name).rdText(.cardTitle)
-                                        Text("Kept in \(app.accountLabel(reserve.accountId)) · not safe to spend").rdText(.caption).foregroundStyle(Theme.muted)
+                                        Text(app.hidesDetails ? "Money put aside" : reserve.name).rdText(.cardTitle)
+                                        Text("Kept in \(app.accountLabel(reserve.accountId)) · not counted in Safe to spend").rdText(.caption).foregroundStyle(Theme.muted)
                                     }
                                     Spacer()
                                     app.amount(reserve.amount.decimal).rdText(.amount)
@@ -1031,7 +1160,8 @@ extension Redesign {
                                 .rdText(.caption)
                         }
                         ProgressBar(value: progress?.fraction ?? 0)
-                        Text(private: progress.map { GoalRow.advice($0, app: app) } ?? "").rdText(.caption).foregroundStyle(Theme.muted)
+                        Text(private: progress.map { GoalRow.advice($0, goal: goal, app: app) } ?? "").rdText(.caption).foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Theme.muted)
                 }
@@ -1041,11 +1171,15 @@ extension Redesign {
             .buttonStyle(.plain)
         }
 
-        @MainActor static func advice(_ p: GoalProgress, app: AppModel) -> String {
-            switch p.status {
+        /// Each payday when the pay is known, else each month
+        @MainActor static func advice(_ p: GoalProgress, goal: Reserve, app: AppModel) -> String {
+            if case .needsPerMonth = p.status, let plan = app.snapshot.paydayPlan(for: goal) {
+                return "Put \(app.money(plan.amount)) aside each payday. Next: \(app.day(plan.next))."
+            }
+            return switch p.status {
             case .reached: "Goal reached"
             case .needsPerMonth(let m, let months): "Save \(app.money(m)) a month · \(months) month\(months == 1 ? "" : "s") left"
-            case .noDate: "\(app.money(p.remaining)) to go"
+            case .noDate: "\(app.money(p.remaining)) to go. Add a date to see how much to save."
             case .pastDue: "The date has passed · \(app.money(p.remaining)) to go"
             }
         }
@@ -1073,7 +1207,7 @@ extension Redesign {
             let income = app.expectedIncome.filter { $0.isOpen && $0.due <= horizon }
             VStack(alignment: .leading, spacing: 0) {
                 Pills(options: ["Upcoming", "Paid", "All", "Overdue"], selection: $filter)
-                Text(private: "\(app.money(app.safeToSpend.obligationsTotal)) reserved for unpaid commitments")
+                Text(private: "\(app.money(app.safeToSpend.obligationsTotal)) kept for bills and payments not paid yet")
                     .rdText(.caption).foregroundStyle(Theme.muted).padding(.horizontal, 4).padding(.vertical, 16)
                 VStack(spacing: 8) {
                     ForEach(filter == "Paid" ? shown.reversed() : shown) { BillRow(bill: $0) }

@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#F7F6F1">
+<title>How to use Nokael Money</title>
+<meta name="description" content="A simple guide to Nokael Money: adding what you spend and earn, safe to spend, budgets, bills, statements and backups.">
+<link rel="canonical" href="https://money.nokael.com/guide">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23354E3C'/%3E%3Cpath d='M8 23C8 13 14 8 25 7c0 11-5 17-13 17-1.500 0-3-.3-4-1Zm0 2c2-6 6-10 11-12' fill='none' stroke='%23F7F6F1' stroke-width='1.800' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<meta name="apple-itunes-app" content="app-id=6749822478">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Nokael Money">
+<meta property="og:title" content="How to use Nokael Money">
+<meta property="og:description" content="A simple guide: what each screen does and how to do the everyday things.">
+<meta property="og:url" content="https://money.nokael.com/guide">
+<meta property="og:image" content="https://money.nokael.com/assets/share-v1.jpg">
+<style>
+:root {
+  --green: #354E3C;
+  --cream: #F7F6F1;
+  --ink: #26382C;
+  --muted: #586A5D;
+  --line: #DEDFD4;
+  --soft: #ECEEE4;
+  --serif: ui-serif, "New York", "Iowan Old Style", Georgia, "Times New Roman", serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--cream);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 17px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  padding: 24px max(20px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+}
+a { color: var(--green); }
+a:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; border-radius: 4px; }
+.wrap { width: 100%; max-width: 720px; margin-inline: auto; }
+.brand { display: inline-flex; align-items: center; gap: 9px; color: var(--green); font-weight: 600; text-decoration: none; }
+.brand svg { width: 22px; height: 22px; }
+header.top { padding: 48px 0 8px; }
+h1 { margin: 0; color: var(--green); font-family: var(--serif); font-size: clamp(36px, 9vw, 52px); font-weight: 500; line-height: 1.1; letter-spacing: -.018em; text-wrap: balance; }
+.lede { margin: 18px 0 0; color: var(--muted); font-size: 19px; line-height: 1.5; }
+h2 { margin: 0 0 12px; color: var(--green); font-family: var(--serif); font-size: 30px; font-weight: 500; line-height: 1.2; letter-spacing: -.01em; }
+h3 { margin: 28px 0 8px; font-size: 18px; font-weight: 600; }
+section { padding: 44px 0 8px; border-top: 1px solid var(--line); margin-top: 44px; scroll-margin-top: 16px; }
+p { margin: 0 0 14px; }
+ol, ul { margin: 0 0 14px; padding-left: 24px; }
+li { margin-bottom: 6px; }
+li::marker { color: var(--muted); }
+b, strong { font-weight: 600; }
+.tap { display: inline-block; padding: 0 7px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 15px; font-weight: 600; white-space: nowrap; }
+.toc { margin-top: 28px; padding: 18px 20px; border-radius: 14px; background: var(--soft); }
+.toc p { margin: 0 0 8px; font-weight: 600; }
+.toc ol { margin: 0; columns: 2 220px; column-gap: 28px; }
+.toc li { break-inside: avoid; }
+.toc a { color: var(--ink); text-decoration: none; }
+.toc a:hover { text-decoration: underline; }
+.row { display: flex; gap: 28px; align-items: flex-start; }
+.row > div { flex: 1; min-width: 0; }
+figure { flex: none; width: 220px; margin: 4px 0 16px; }
+figure img { display: block; width: 100%; height: auto; border-radius: 22px; border: 1px solid var(--line); background: #fff; }
+figcaption { margin-top: 8px; color: var(--muted); font-size: 14px; line-height: 1.4; text-align: center; }
+@media (max-width: 600px) {
+  .row { flex-direction: column; gap: 0; }
+  figure { width: min(240px, 70%); margin: 8px auto 20px; }
+}
+.tip { margin: 16px 0; padding: 12px 16px; border-left: 3px solid var(--green); border-radius: 0 10px 10px 0; background: var(--soft); font-size: 16px; }
+.tip strong { color: var(--green); }
+.tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 8px 0 16px; padding: 0; list-style: none; }
+.tabs li { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: #fff; font-size: 15px; line-height: 1.45; }
+.tabs b { display: block; margin-bottom: 2px; font-size: 16px; }
+dl { margin: 0; }
+dt { margin-top: 16px; font-weight: 600; }
+dd { margin: 2px 0 0; color: var(--ink); }
+table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; font-size: 15px; }
+th, td { padding: 10px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; }
+.top-link { display: inline-block; margin-top: 8px; font-size: 14px; color: var(--muted); }
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 15px; }
+footer p { margin: 0; }
+footer nav { display: flex; gap: 20px; }
+footer a { color: inherit; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="brand" href="/">
+    <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 25C6 13 13 7 27 5c0 14-6 21-16 21-2 0-4-.3-5-1Zm0 2c3-7 8-12 14-15"/></svg>
+    Nokael Money
+  </a>
+
+  <header class="top" id="top">
+    <h1>How to use Nokael Money</h1>
+    <p class="lede">A short, plain guide. Read it once from the top, or jump to what you need.</p>
+    <nav class="toc" aria-label="Contents">
+      <p>In this guide</p>
+      <ol>
+        <li><a href="#start">Getting started</a></li>
+        <li><a href="#tabs">The five tabs</a></li>
+        <li><a href="#add">Adding money in and out</a></li>
+        <li><a href="#safe">Safe to spend</a></li>
+        <li><a href="#needs">To do</a></li>
+        <li><a href="#budget">Your budget</a></li>
+        <li><a href="#bills">Bills and expected income</a></li>
+        <li><a href="#accounts">Accounts, loans and cards</a></li>
+        <li><a href="#import">Importing a bank statement</a></li>
+        <li><a href="#capture">Automatic capture</a></li>
+        <li><a href="#reports">Reports and Activity</a></li>
+        <li><a href="#help">Getting help in the app</a></li>
+        <li><a href="#privacy">Privacy and backups</a></li>
+        <li><a href="#plus">Free and Nokael Plus</a></li>
+        <li><a href="#words">Words you'll see</a></li>
+        <li><a href="#problems">When something looks wrong</a></li>
+      </ol>
+    </nav>
+  </header>
+
+  <section id="start" aria-labelledby="h-start">
+    <h2 id="h-start">1. Getting started</h2>
+    <p>Nokael Money shows where your money is, what is already promised to bills, and what you can safely spend. Everything stays on your iPhone. The app never asks for your bank password.</p>
+    <p>There's no account to create and no sign-in. The first time you open the app:</p>
+    <ol>
+      <li>Enter your first name, if you like, and check the currency your money is in.</li>
+      <li>Add the account you spend from: a bank account or cash. Type how much money is in it now. Look in your bank app to be sure.</li>
+      <li>The app says back what it will save, like “You will start with 1,500.00 in Main account.” Then it asks <b>Is this right?</b> If a number is wrong, tap <b>Not right? Change it</b>.</li>
+    </ol>
+    <p>That's it, you're in. Home then shows a <b>Start here</b> card with one next step at a time:</p>
+    <ol>
+      <li>Check your balance</li>
+      <li>Add your payday</li>
+      <li>Add your bills</li>
+      <li>Add what you spend</li>
+      <li>Plan your month</li>
+    </ol>
+    <p>Tap the button on the card to do the next step. Tap <b>See all steps</b> to see them all, or <b>Hide</b> if you don't need it. Starting a savings goal is there too, if you want it.</p>
+    <div class="tip"><strong>Tip:</strong> You don't need to enter your past. Start from today's balance. If you want your history, <a href="#import">import a statement</a>.</div>
+  </section>
+
+  <section id="tabs" aria-labelledby="h-tabs">
+    <h2 id="h-tabs">2. The five tabs</h2>
+    <p>Along the bottom of the screen are five tabs. Tap one to go there.</p>
+    <ul class="tabs">
+      <li><b>Home</b>What you can spend, what needs your attention, and your next bills.</li>
+      <li><b>Accounts</b>Your bank accounts, savings, cash, and what you owe.</li>
+      <li><b>Budget</b>How much you plan to spend in each category this month.</li>
+      <li><b>Bills</b>Bills coming up, bills paid, and income you expect.</li>
+      <li><b>More</b>Activity, reports, statements, settings, backups and help.</li>
+    </ul>
+    <p>On most screens there is a round <span class="tap">+</span> button at the bottom right. That is how you add things.</p>
+    <p class="top-link"><a href="#top">Back to top</a></p>
+  </section>
+
+  <section id="add" aria-labelledby="h-add">
+    <h2 id="h-add">3. Adding money in and out</h2>
+    <div class="row">
+      <div>
+        <p>On Home, tap <span class="tap">+</span> at the bottom right. You'll see four choices:</p>
+        <ul>
+          <li><b>Add Expense</b> for money you spent.</li>
+          <li><b>Add Income</b> for money you received.</li>
+          <li><b>Transfer Money</b> for money you moved between your own accounts.</li>
+          <li><b>More…</b> when you're not sure which to pick.</li>
+        </ul>
+        <h3>Add something you spent</h3>
+        <ol>
+          <li>Tap <span class="tap">+</span>, then <b>Add Expense</b>.</li>
+          <li>Type the amount.</li>
+          <li>Under <b>What was it for?</b>, write a few words, like “Groceries”.</li>
+          <li>Check <b>Paid from</b> shows the right account, and pick a category.</li>
+          <li>Tap <b>Save transaction</b>.</li>
+        </ol>
+        <p>Paid for two kinds of things at once, like food and cleaning items at the same shop? Turn on <b>Split across categories</b> and give each its part.</p>
+      </div>
+      <figure><img src="img/plus.jpg" width="460" height="1000" alt="The plus button open on Home, showing More, Add Expense, Add Income and Transfer Money." loading="lazy"><figcaption>Tap + to add something.</figcaption></figure>
+    </div>
+
+    <div class="row">
+      <div>
+        <h3>Add money you received</h3>
+        <ol>
+          <li>Tap <span class="tap">+</span>, then <b>Add Income</b>.</li>
+          <li>Enter the amount, the kind of income (for example Salary), and the account it went into.</li>
+          <li>Tap <b>Save</b>.</li>
+        </ol>
+        <p>Paid every month? Turn on <b>Repeats</b>. Next month's pay will then show in the Bills tab under <b>Expected income</b>.</p>
+
+        <h3>Not sure what to choose? Use “More…”</h3>
+        <p>Tap <span class="tap">+</span>, then <b>More…</b>. The app asks <b>What happened?</b> and gives you plain choices, like:</p>
+        <ul>
+          <li>I got my salary</li>
+          <li>I spent money</li>
+          <li>I paid a bill</li>
+          <li>I paid a loan or credit card</li>
+          <li>I lent someone money, or someone lent me money</li>
+          <li>Someone paid me back</li>
+          <li>A balance is wrong</li>
+        </ul>
+        <p>Pick the one that matches, and the app fills in the right kind of entry for you.</p>
+      </div>
+      <figure><img src="img/choose.jpg" width="460" height="1000" alt="The What happened? screen with choices such as I got my salary, I spent money and I paid a bill." loading="lazy"><figcaption>“What happened?” picks the right kind of entry.</figcaption></figure>
+    </div>
+
+    <h3>Moving money between your accounts</h3>
+    <p>Moving money from your bank to your savings, or paying off your credit card from your bank, is a <b>transfer</b>, not spending. Tap <span class="tap">+</span>, then <b>Transfer Money</b>, choose where it came from and where it went, and tap <b>Save</b>. This keeps your spending numbers honest.</p>
+
+    <div class="tip"><strong>Faster ways to add:</strong> Type a sentence in the box at the top, like “lunch 12 yesterday”, and the app fills in the form (on iPhones with Apple Intelligence). Or say to Siri: “Log spending in Nokael Money”.</div>
+    <p class="top-link"><a href="#top">Back to top</a></p>
+  </section>
+
+  <section id="safe" aria-labelledby="h-safe">
+    <h2 id="h-safe">4. Safe to spend</h2>
+    <div class="row">
+      <div>
+        <p>The big number at the top of Home is <b>Safe to spend until payday</b>. It answers one question: <i>how much can I spend without trouble before I'm paid again?</i></p>
+        <p>The app works it out like this:</p>
+        <ol>
+          <li>Start with the money in your everyday accounts. This is <b>Current cash</b>.</li>
+          <li>Take away bills and payments due before payday, money put aside for goals, what's left in your budget, and any extra money kept back. Together this is <b>Kept back</b>.</li>
+          <li>What remains is safe to spend.</li>
+        </ol>
+        <p>Tap the number, or <b>View breakdown</b>, to see every part.</p>
+        <p>Tap the eye icon to hide amounts when someone is next to you.</p>
+      </div>
+      <figure><img src="img/home.jpg" width="460" height="1000" alt="Home, showing Safe to spend until payday, Current cash, Kept back, To do and Upcoming Bills." loading="lazy"><figcaption>Home: safe to spend at the top.</figcaption></figure>
+    </div>
+    <p class="top-link"><a href="#top">Back to top</a></p>
+  </section>
+
+  <section id="needs" aria-labelledby="h-needs">
+    <h2 id="h-needs">5. To do</h2>
+    <p>Under safe to spend, Home shows a short list called <b>To do</b>. These are things worth a quick look, for example:</p>
+    <ul>
+      <li>A category that has gone over its budget.</li>
+      <li>Money that isn't planned yet. You can plan it in a budget category, or keep it as spare.</li>
+      <li>Purchases the app saved automatically, waiting for you to check.</li>
+      <li>A bill that is due today or overdue.</li>
+      <li>A reminder to save a backup.</li>
+    </ul>
+    <p>Tap an item to deal with it. When the list is empty, everything is in order.</p>
+    <p class="top-link"><a href="#top">Back to top</a></p>
+  </section>
+
+  <section id="budget" aria-labelledby="h-budget">
+    <h2 id="h-budget">6. Your budget</h2>
+    <div class="row">
+      <div>
+        <p>A budget is simply your plan: how much you want to spend on each thing this month.</p>
+        <ol>
+          <li>Open the <b>Budget</b> tab.</li>
+          <li>Tap a category, like Groceries, and enter how much you plan to spend this month.</li>
+          <li>As you add spending, the bar fills up and shows what's <b>remaining</b>.</li>
+        </ol>
+        <p>The circle at the top shows how much of the whole month's plan you've spent so far.</p>
+        <p>Next month, tap <b>Copy last month's plan</b> to start quickly. Use the month menu at the top to look back.</p>
+        <p>Don't need a category? Tap <b>Choose categories</b> to turn it off.</p>
+        <p>To see where your money went, tap the chart icon at the top right. It opens <a href="#reports">Reports</a>.</p>
+        <h3>Saving for something</h3>
+        <p>A goal marks money that is already in one of your accounts. Nothing moves. The money stays in your account, but it won't count towards Safe to spend.</p>
+        <ol>
+          <li>Scroll down to <b>Savings</b>, tap <b>Add</b>, then <b>Savings goal</b>.</li>
+          <li>Say what you're saving for, and which account the money is in.</li>
+          <li>Under <b>How much is already there for this?</b>, type only money that is already in that account. You can leave it empty and start from zero.</li>
+          <li>Type how much you need and by when. Tap <b>Save</b>.</li>
+        </ol>
+        <p>The goal then tells you how much to put aside each payday, for example “Put 250.00 aside each payday. Next: Dec 4.” On payday, tap <span class="tap">+</span>, then <b>More…</b>, then <b>I got my salary</b>, and the app adds it for you.</p>
+        <p>To add money yourself, open the goal and tap <b>Add money</b>. Choose <b>The money is already in</b> your account, or <b>Move money from another account</b>.</p>
+        <p>No target in mind? Choose <b>Put money aside</b> instead of a goal. To spend that money again later, open it and tap <b>Make this money available</b>.</p>
+      </div>
+      <figure><img src="img/budget.jpg" width="460" height="1000" alt="The Budget tab with a circle showing 20% spent and categories with bars." loading="lazy"><figcaption>Budget: your plan for the month.</figcaption></figure>
+    </div>
+    <p class="top-link"><a href="#top">Back to top</a></p>
+  </section>
+
+  <section id="bills" aria-labelledby="h-bills">
+    <h2 id="h-bills">7. Bills and expected income</h2>
+    <div class="row">
+      <div>
+        <p>Add the payments you make again and again, like rent, phone and subscriptions. The app then holds that money back from safe to spend before the bill is due, so it's never a surprise.</p>
+        <ol>
+          <li>Open the <b>Bills</b> tab.</li>
+          <li>Tap <span class="tap">+</span>, then <b>Add Bill</b> (or <b>Add Expected Income</b> for pay you're waiting for).</li>
+          <li>Enter the amount, name, date, and how often it repeats. Tap <b>Add bill</b>.</li>
+        </ol>
+        <p>When you've paid it, tap the bill and choose <b>Record Payment</b>. You can also do this from <b>Upcoming Bills</b> on Home.</p>
+        <p>Use the buttons at the top to see bills that are <b>Upcoming</b>, <b>Paid</b> or <b>Overdue</b>. “est.” next to an amount means it changes each time, so the app is using an estimate.</p>
+      </div>
+      <figure><img src="img/bills.jpg" width="460" height="1000" alt="The Bills tab listing rent, a car loan payment and a mobile plan with due dates." loading="lazy"><figcaption>Bills: what's coming up.</figcaption></figure>
+    </div>
+    <p class="top-link"><a href="#top">Back to top</a></p>
+  </section>
+
+  <section id="accounts" aria-labelledby="h-accounts">
+    <h2 id="h-accounts">8. Accounts, loans and cards</h2>
+    <div class="row">
+      <div>
+        <p>The <b>Accounts</b> tab lists everything you have and everything you owe.</p>
+        <ul>
+          <li><b>Your money</b>: bank accounts, savings and cash.</li>
+          <li><b>What you owe</b>: loans, credit cards, and money you owe people.</li>
+        </ul>
+        <h3>Add an account</h3>
+        <p>Tap <span class="tap">+</span>, then <b>Add Account</b> (or <b>Add Cash</b>). Give it a name, enter what it holds today, and tap <b>Add</b>.</p>
+        <h3>Check or fix a balance</h3>
+        <p>Open the account. To match your bank, tap <b>Check</b>, type what your bank app shows, and tap <b>Save balance</b>. Typed the wrong amount when you added it? Tap <b>Balance wrong? Fix it</b> (or <b>More</b>, then <b>Fix starting balance</b>). Everything you recorded after stays the same.</p>
+        <h3>Add a loan or card</h3>
+        <p>Tap <span class="tap">+</span>, then <b>Add Debt</b>. Pick a person, a loan or a credit card. Enter what you still owe today and the monthly payment. The payment is added to your bills for you. The interest rate is optional.</p>
+        <h3>Pay a loan or card</h3>
+        <p>Tap <span class="tap">+</span> on Home, then <b>More…</b>, then <b>I paid a loan or card</b>. Enter what you paid. The app works out the interest, and what you owe goes down.</p>
+        <h3>Net worth</h3>
+        <p>At the top of Accounts, tap <b>Net worth</b>. It's what you own minus what you owe, shown as a chart over time.</p>
+      </div>
+      <figure><img src="img/accounts.jpg" width="460" height="1000" alt="The Accounts tab showing Total Cash, an everyday current account, savings, and a car loan under What you owe." loading="lazy"><figcaption>Accounts: what you have and owe.</figcaption></figure>
+    </div>
+    <p class="top-link"><a href="#top">Back to top</a></p>
+  </section>
+
+  <section id="import" aria-labelledby="h-import">
+    <h2 id="h-import">9. Importing a bank statement</h2>
+    <div class="row">
+      <div>
+        <p>Instead of typing many entries, you can bring in a whole statement from your bank at once.</p>
+        <ol>
+          <li>In your bank's app or website, download a statement as <b>CSV</b> (sometimes called Excel or spreadsheet) or <b>PDF</b>. Save it to the Files app.</li>
+          <li>In Nokael Money, open <b>Accounts</b> and tap the account the statement is for.</li>
+          <li>Tap <b>More</b>, then <b>Import a statement</b>, then <b>Choose file</b>.</li>
+          <li>If the PDF has a password, the app asks for it.</li>
+          <li>Look over the rows. Entries you already have are skipped. Tap <b>Add</b>.</li>
+        </ol>
+        <p>If the date, description or amount look wrong, tap <b>Columns</b> and choose the right ones.</p>
+        <div class="tip"><strong>Good to know:</strong> The statement is read on your iPhone. It is never uploaded, and the app never signs in to your bank. CSV files work best. A PDF works best when it's the bank's own download, not a photo or scan.</div>
+      </div>
+      <figure><img src="img/import.jpg" width="460" height="1000" alt="The Import a statement screen with a Choose file button." loading="lazy"><figcaption>Choose your statement file.</figcaption></figure>
+    </div>
+    <p class="top-link"><a href="#top">Back to top</a></p>
+  </section>
+
+  <section id="capture" aria-labelledby="h-capture">
+    <h2 id="h-capture">10. Automatic capture</h2>
+    <div class="row">
+      <div>
+        <p>The app can save some purchases for you, so you type less. Go to <b>More</b>, then <b>Automatic capture</b>. There are three ways:</p>
+        <ul>
+          <li><b>Apple Pay</b>: purchases you pay for with Apple Pay are saved. (Nokael Plus)</li>
+          <li><b>Bank messages</b>: the text messages your bank sends after a payment are read and saved. (Nokael Plus)</li>
+          <li><b>Siri</b>: say what you spent. Free, nothing to set up.</li>
+        </ul>
+        <p>Apple Pay and bank messages use Apple's Shortcuts app. Each one is set up once. The app walks you through every step, screen by screen.</p>
+        <p>Automatic purchases appear on Home under <b>To do</b> so you can check them. If the app isn't sure about something, it waits for you rather than guessing.</p>
+        <div class="tip"><strong>Good to know:</strong> iPhone doesn't let any app read old messages, so bank messages are saved from the day you set it up. For earlier ones, import a statement.</div>
+      </div>
+      <figure><img src="img/capture.jpg" width="460" height="1000" alt="The Automatic capture screen with Bank messages, Apple Pay and Siri." loading="lazy"><figcaption>Choose how purchases come in.</figcaption></figure>
+    </div>
+    <p class="top-link"><a href="#top">Back to top</a></p>
+  </section>
+
+  <section id="reports" aria-labelledby="h-reports">
+    <h2 id="h-reports">11. Reports and Activity</h2>
+    <div class="row">
+      <div>
+        <h3>Reports</h3>
+        <p>Go to <b>More</b>, then <b>Reports</b>. Pick a month with the arrows. You'll see:</p>
+        <ul>
+          <li><b>Money in</b> and <b>Money out</b> for the month.</li>
+          <li><b>Where it went</b>: each category, its share of your spending, and whether it was under or over plan.</li>
+        </ul>
+        <h3>Activity: change or delete an entry</h3>
+        <p>Go to <b>More</b>, then <b>Activity</b>. This is the full list of everything you've added. Tap an entry, then <b>Edit</b> to change it or <b>Delete</b> at the bottom to remove it. Every change is kept in the entry's history.</p>
+      </div>
+      <figure><img src="img/reports.jpg" width="460" height="1000" alt="The Reports screen for one month, showing money in, money out, and where it went by category." loading="lazy"><figcaption>Reports: where your money went.</figcaption></figure>
+    </div>
+    <p class="top-link"><a href="#top">Back to top</a></p>
+  </section>
+
+  <section id="help" aria-labelledby="h-help">
+    <h2 id="h-help">12. Getting help in the app</h2>
+    <p>At the top of Home there are two buttons:</p>
+    <ul>
+      <li><b>?</b> opens Help. Type your question, or just what happened, like “I got my salary”. Help shows the steps and a button that takes you straight there.</li>
+      <li><b>Intelligence</b> gives a short summary of your money and one useful next step. On iPhones with Apple Intelligence you can also <b>Ask anything about your money</b>, like “How much did I spend on food last month?”. The free app includes 3 questions a month.</li>
+    </ul>
+    <p>You can also go to <b>More</b>, then <b>Help &amp; Support</b>. It has every how-to, and <b>Understand My Safe to Spend</b>.</p>
+    <p class="top-link"><a href="#top">Back to top</a></p>
+  </section>
+
+  <section id="privacy" aria-labelledby="h-privacy">
+    <h2 id="h-privacy">13. Privacy and backups</h2>
+    <p>Your accounts and entries are stored on your iPhone only, not on our servers. That keeps them private, but it also means <b>you</b> keep the copy safe.</p>
+    <h3>Save a backup</h3>
+    <ol>
+      <li>Go to <b>More</b>, then <b>Backup &amp; your data</b>.</li>
+      <li>Tap <b>Save a backup</b> and keep the file in iCloud Drive or Files.</li>
+    </ol>
+    <p>On a new iPhone, install the app and choose <b>Restore from a backup</b> in the same place.</p>
+    <h3>Keep it private</h3>
+    <p>In <b>More</b>, then <b>Privacy &amp; Security</b>:</p>
+    <ul>
+      <li><b>Privacy Mode</b> hides amounts on screen.</li>
+      <li><b>Lock with Face ID</b> asks for your face before the app opens.</li>
+    </ul>
+    <p>In notification settings, <b>Hide amounts</b> keeps numbers off your Lock Screen.</p>
+    <p class="top-link"><a href="#top">Back to top</a></p>
+  </section>
+
+  <section id="plus" aria-labelledby="h-plus">
+    <h2 id="h-plus">14. Free and Nokael Plus</h2>
+    <p>The free app is complete. It always includes unlimited accounts and entries, budgets, bills, debts, safe to spend, Siri, export, backups and Privacy Mode.</p>
+    <p><b>Nokael Plus</b> adds things that save time or look further ahead:</p>
+    <table>
+      <thead><tr><th scope="col">Plus adds</th><th scope="col">Free has</th></tr></thead>
+      <tbody>
+        <tr><td>Apple Pay and bank messages saved automatically</td><td>Siri and adding by hand</td></tr>
+        <tr><td>Import statements as often as you like</td><td>The first import for each account</td></tr>
+        <tr><td>Ask Intelligence as much as you like</td><td>3 questions a month</td></tr>
+        <tr><td>Every month in Reports, and six months side by side</td><td>The last 3 months</td></tr>
+        <tr><td>Unlimited savings goals</td><td>3 goals</td></tr>
+        <tr><td>Money ahead: your balance for the next 60 days</td><td>Safe to spend until payday</td></tr>
+        <tr><td>Debt payoff plans and the Home Screen widget</td><td>—</td></tr>
+      </tbody>
+    </table>
+    <p>See prices and plans in <b>More</b>, then <b>Nokael Plus</b>. You can cancel anytime in Settings › Apple Account › Subscriptions.</p>
+    <p class="top-link"><a href="#top">Back to top</a></p>
+  </section>
+
+  <section id="words" aria-labelledby="h-words">
+    <h2 id="h-words">15. Words you'll see</h2>
+    <dl>
+      <dt>Entry</dt>
+      <dd>One thing you record: something you spent, received or moved.</dd>
+      <dt>Expense</dt>
+      <dd>Money you spent.</dd>
+      <dt>Income</dt>
+      <dd>Money you received, like your salary.</dd>
+      <dt>Transfer</dt>
+      <dd>Money moved between your own accounts. It isn't spending.</dd>
+      <dt>Category</dt>
+      <dd>A group for spending, like Groceries or Transport.</dd>
+      <dt>Budget</dt>
+      <dd>Your plan for how much to spend in each category this month.</dd>
+      <dt>Safe to spend</dt>
+      <dd>What you can spend before payday after bills, savings and your plan are covered.</dd>
+      <dt>Current cash</dt>
+      <dd>The money in your everyday accounts right now.</dd>
+      <dt>Kept back</dt>
+      <dd>Money the app doesn't count in Safe to spend: bills and payments coming up, money put aside, what's left in your budget, and extra money kept back.</dd>
+      <dt>Money put aside</dt>
+      <dd>Money in your account that you've marked for a goal or a purpose. It stays in the account, but it won't count towards Safe to spend.</dd>
+      <dt>Extra money kept back</dt>
+      <dd>An amount you choose to always keep out of Safe to spend, just in case.</dd>
+      <dt>Starting balance</dt>
+      <dd>How much was in an account when you added it to the app.</dd>
+      <dt>Still to pay</dt>
+      <dd>What you still owe on a loan or card.</dd>
+      <dt>Not planned yet</dt>
+      <dd>Money that isn't in any budget category. Plan it in one, or keep it as spare.</dd>
+      <dt>Bill</dt>
+      <dd>A payment you make again and again, like rent or a phone plan.</dd>
+      <dt>Expected income</dt>
+      <dd>Money you're waiting to receive, like next month's salary.</dd>
+      <dt>Debt</dt>
+      <dd>Money you owe: a loan, a credit card, or a person.</dd>
+      <dt>Net worth</dt>
+      <dd>Everything you own minus everything you owe.</dd>
+      <dt>Statement</dt>
+      <dd>The list of payments your bank gives you, usually each month.</dd>
+      <dt>CSV</dt>
+      <dd>A simple spreadsheet file. Most banks let you download statements this way.</dd>
+      <dt>Automatic capture</dt>
+      <dd>Purchases saved for you from Apple Pay or bank messages.</dd>
+      <dt>Backup</dt>
+      <dd>A copy of all your data in a file, so you can get it back on a new iPhone.</dd>
+    </dl>
+    <p class="top-link"><a href="#top">Back to top</a></p>
+  </section>
+
+  <section id="problems" aria-labelledby="h-problems">
+    <h2 id="h-problems">16. When something looks wrong</h2>
+    <h3>An account's balance doesn't match my bank</h3>
+    <p>Tap <span class="tap">+</span> on Home, then <b>More…</b>, then <b>A balance is wrong</b>. Pick the account, enter what your bank shows today, add a short reason, and tap <b>Save</b>.</p>
+    <h3>I typed the wrong balance when I started</h3>
+    <p>Open <b>Accounts</b> and tap the account. Tap <b>Balance wrong? Fix it</b>, or <b>More</b>, then <b>Fix starting balance</b>. Type the right amount and tap <b>Save</b>.</p>
+    <h3>I see a loan I don't have</h3>
+    <p>This can happen after importing a statement, if a payment looked like a loan. Open the loan from <b>Accounts</b>. If it asks how much is left, tap <b>This is not a loan</b>. If not, tap <b>More</b>, then <b>Change type</b>, and choose what it really is.</p>
+    <p>If it asks <b>How much do you still have to pay back?</b>, type what's left on the loan, not your bank balance.</p>
+    <h3>I added something by mistake</h3>
+    <p>Go to <b>More</b>, then <b>Activity</b>, tap the entry, and tap <b>Delete</b> at the bottom.</p>
+    <h3>Apple Pay or bank messages stopped saving</h3>
+    <p>Open the Shortcuts app. Tap <b>‹</b> at the top left until you reach Library, then tap <b>Automation</b>. Check the Nokael Money automation is switched on. If it's missing, add it again from <b>More</b>, then <b>Automatic capture</b>.</p>
+    <h3>Safe to spend looks too low</h3>
+    <p>Tap the number to see the breakdown. Often a bill is still waiting to be marked as paid, or a budget category has a lot left in it. Money put aside for goals is also not counted.</p>
+    <h3>Still stuck?</h3>
+    <p>Tap <b>?</b> at the top of Home and type what's wrong. If that doesn't help, email us at <a href="mailto:money@nokael.com">money@nokael.com</a>. Please don't send screenshots with your account numbers.</p>
+    <p class="top-link"><a href="#top">Back to top</a></p>
+  </section>
+
+  <footer>
+    <p>Made by Nokael</p>
+    <nav aria-label="Legal">
+      <a href="https://mymoney-legal-docs.pages.dev/privacy-policy">Privacy</a>
+      <a href="https://mymoney-legal-docs.pages.dev/terms-of-service">Terms</a>
+    </nav>
+  </footer>
+</div>
+</body>
+</html>

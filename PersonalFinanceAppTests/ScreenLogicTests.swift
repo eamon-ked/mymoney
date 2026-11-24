@@ -175,6 +175,36 @@ struct ScreenLogicTests {
         #expect(store.snapshot.balance(bank.id) == Self.aed(5000 - 245.5 - 30))
     }
 
+    /// A customer picked their Nokael Money backup as a statement and was told "This file is empty"
+    @Test func aBackupPickedAsAStatementIsNamedAndNotReported() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let backup = folder.appendingPathComponent("Nokael_Money_backup.json")
+        try Data(#"{"format":"nokael-money-backup","currency":"AED","entries":[{"memo":"Made-up shop","amount":1250}]}"#.utf8).write(to: backup)
+        let review = StatementReview(accountId: bank.id, store: store)
+        review.load(backup)
+        #expect(review.wrongFile == .backup)
+        #expect(review.failure == "backupFile")
+        #expect(review.error == "This is a Nokael Money backup, not a bank statement.")
+        #expect(review.rows.isEmpty)
+
+        let other = folder.appendingPathComponent("data.json")
+        try Data(#"[{"date":"2026-10-05","value":12}]"#.utf8).write(to: other)
+        let second = StatementReview(accountId: bank.id, store: store)
+        second.load(other)
+        #expect(second.wrongFile == .data)
+        #expect(second.error == "This file is not a bank statement.")
+
+        // A real statement still reads
+        let csv = folder.appendingPathComponent("october.csv")
+        try Data("Date,Description,Amount\n05/10/2026,MADE UP SHOP,-20.00\n".utf8).write(to: csv)
+        let third = StatementReview(accountId: bank.id, store: store)
+        third.load(csv)
+        #expect(third.wrongFile == nil && third.rows.count == 1)
+    }
+
     @Test func cardStatementsWithPositivePurchasesAreFlipped() throws {
         let card = try store.addAccount(name: "Card", kind: .creditCard, balance: Self.aed(0), openingDate: today)
         let review = StatementReview(accountId: card.id, store: store)

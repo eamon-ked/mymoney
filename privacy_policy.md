@@ -1,12 +1,14 @@
 # Privacy Policy for Nokael Money
 
-**Last updated: 26 October 2026**
+**Last updated: 22 November 2026**
 
 Nokael Money ("the App") is a budgeting app for iPhone made by Nokael ("we", "us"). This policy explains what happens to your information when you use the App. The short version: **your data stays on your iPhone. We don't collect it, we can't see it, and we don't share it.**
 
 ## 1. Information We Collect
 
 **None.** The App has no account, no sign-in and no server. We do not collect, store or receive any personal information or financial data. There are no analytics, advertising or tracking tools in the App.
+
+**Problem reports you choose to send.** If the App can't read a bank statement, it offers to make a problem report. You see the whole report before anything is sent, and it is only sent if you email it to us yourself. The report describes how the file is laid out and where the App got stuck, for example "3 pages, 5 columns, the date in row 1 looks like 99AAA99". It never includes names, account or card numbers, amounts, payment details or the file's name. It does include the App and iOS version, your iPhone model, your region setting and the currency you chose, and your bank's name if you type it. We use these reports only to fix the App, and delete them once the problem is fixed. Your email address reaches us with the email, as with any email you send us.
 
 ## 2. Where Your Data Is Stored
 

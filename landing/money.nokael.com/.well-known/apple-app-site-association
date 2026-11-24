@@ -1,0 +1,29 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": [
+          "66KU6QPFZL.nokael.PersonalFinanceApp"
+        ],
+        "components": [
+          {
+            "/": "/owe",
+            "comment": "A reminder of money owed: opens the app to add it"
+          },
+          {
+            "/": "/owe/",
+            "comment": "The same, with a trailing slash"
+          },
+          {
+            "/": "/budget",
+            "comment": "A shared budget: opens the app to save it"
+          },
+          {
+            "/": "/budget/",
+            "comment": "The same, with a trailing slash"
+          }
+        ]
+      }
+    ]
+  }
+}

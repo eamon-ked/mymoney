@@ -70,11 +70,21 @@ enum AppGuide {
                    tip: "CSV is the most reliable. A PDF works best when it's the bank's own download rather than a scan or photo.",
                    action: .importStatement, actionTitle: "Import a statement now",
                    keywords: ["import", "statement", "csv", "pdf", "columns", "excel", "spreadsheet", "bank file", "download", "history", "past", "old transactions"]),
+        GuideTopic(id: "importTrouble", title: "My statement won't import", symbol: "exclamationmark.triangle",
+                   steps: ["Download the statement again from your bank's app or website.",
+                           "If your bank offers a CSV file, choose that. It is the easiest to read.",
+                           "Use the statement for the right account, one month at a time.",
+                           "Asked for a password? Type the one your bank gave for statements, not your bank login.",
+                           "Still not working? Add your payments with the + button instead."],
+                   tip: "The app shows why it can't read a file. Tap Listen to hear it.",
+                   action: .importStatement, actionTitle: "Try another file",
+                   keywords: ["statement", "import", "won't", "can't read", "not working", "error", "failed", "problem",
+                              "pdf", "csv", "password", "locked", "bank file"]),
         GuideTopic(id: "applePay", title: "Save Apple Pay purchases automatically", symbol: "wallet.pass.fill",
                    steps: ["Open the More tab, then Automatic capture, then Apple Pay.",
                            "Tap Add the Apple Pay shortcut."]
                            + applePaySetupSteps
-                           + ["Pay with Apple Pay once. The purchase appears on Home under Needs you."],
+                           + ["Pay with Apple Pay once. The purchase appears on Home under To do."],
                    tip: "Shortcuts adds the automation switched off, so you turn it on once.",
                    action: .captureApplePay, actionTitle: "Set up Apple Pay now",
                    keywords: ["apple pay", "wallet", "tap to pay", "card purchase", "transaction automation", "automation", "automatic", "auto", "card"]),
@@ -82,7 +92,7 @@ enum AppGuide {
                    steps: ["Open the More tab, then Automatic capture, then Bank messages.",
                            "Tap Add the bank alerts shortcut."]
                            + bankSetupSteps(keyword: nil)
-                           + ["Back in Nokael Money, add your bank under Your banks. New purchases appear on Home under Needs you."],
+                           + ["Back in Nokael Money, add your bank under Your banks. New purchases appear on Home under To do."],
                    tip: "iOS doesn't let any app read old messages, so capture starts from the moment you set it up. Use a statement import for earlier ones.",
                    action: .captureBank, actionTitle: "Set up bank messages now",
                    keywords: ["sms", "message", "messages", "bank alert", "alert", "text message", "message automation", "automation", "automatic", "auto", "sync"]),
@@ -117,9 +127,9 @@ enum AppGuide {
                    steps: ["On Home, tap + at the bottom right, choose More…, then “A balance is wrong”.",
                            "Pick the account and enter what it really holds today.",
                            "Add a short reason and tap Save."],
-                   tip: "To compare with a statement instead, open the account in Accounts, tap More, then Check against a statement.",
+                   tip: "To compare with a statement instead, open the account in Accounts, tap More, then Check the balance.",
                    action: .add(.adjustment), actionTitle: "Correct a balance now",
-                   keywords: ["balance", "wrong balance", "correct", "adjust", "reconcile", "doesn't match", "bank says"]),
+                   keywords: ["balance", "wrong balance", "correct", "adjust", "reconcile", "check against a statement", "check the balance", "save balance", "doesn't match", "bank says"]),
         GuideTopic(id: "addLoan", title: "Add something you owe", symbol: "creditcard.fill",
                    steps: ["On Accounts, tap + at the bottom right and choose Add Debt.",
                            "Pick who you owe: a person, a loan or a credit card.",
@@ -145,7 +155,7 @@ enum AppGuide {
                            "Tap + at the bottom right, then Bill or Expected income.",
                            "Enter the name, amount, date and how often it repeats, then tap Save.",
                            "When it's paid, tap it in the Bills tab or under Upcoming Bills on Home and tap Record Payment."],
-                   tip: "Bills are set aside from safe to spend before they're due.",
+                   tip: "The app keeps money ready for bills before they're due.",
                    action: .bills, actionTitle: "Open Bills",
                    keywords: ["bill", "bills", "rent", "dewa", "subscription", "due", "recurring", "every month", "expected"]),
         GuideTopic(id: "notifications", title: "Choose your notifications", symbol: "bell.badge",
@@ -159,14 +169,26 @@ enum AppGuide {
         GuideTopic(id: "goal", title: "Save for something", symbol: "target",
                    steps: ["Open the Budget tab and scroll to Savings.",
                            "Tap Add, then Savings goal.",
-                           "Name it, set the target and the account it's kept in, then tap Save."],
-                   tip: nil, action: .tab(.budget), actionTitle: "Open Budget",
-                   keywords: ["save", "saving", "goal", "target", "set aside"]),
+                           "Say what you are saving for, and which account the money is in.",
+                           "You can only put aside money that is already in that account. Then say how much you need and by when. Tap Save.",
+                           "On payday, tap + then More…, then “I got my salary”, to add to your goals."],
+                   tip: "The money stays in your account. A goal only marks it, so it won't count towards Safe to spend.",
+                   action: .tab(.budget), actionTitle: "Open Budget",
+                   keywords: ["save", "saving", "goal", "target", "set aside", "put aside", "money put aside", "put money aside", "make available", "release", "each payday", "how much to save"]),
+        GuideTopic(id: "wrongBalance", title: "My balance or a loan looks wrong", symbol: "exclamationmark.bubble",
+                   steps: ["Open Accounts and tap the account.",
+                           "Typed the wrong balance at the start? Tap Balance wrong? Fix it, or More, then Fix starting balance.",
+                           "Want it to match your bank today? Tap Check and type what your bank app shows.",
+                           "A loan you don't have? Open it. If it asks how much is left, tap This is not a loan. Otherwise tap More, then Change type."],
+                   tip: "Everything you recorded after the start stays as it is.",
+                   action: .tab(.accounts), actionTitle: "Open Accounts",
+                   keywords: ["wrong balance", "balance wrong", "wrong", "mistake", "loan", "not a loan", "owe", "debt", "starting amount",
+                              "opening balance", "starting balance", "fix starting balance", "negative", "minus", "below zero", "fix"]),
         GuideTopic(id: "safe", title: "What “Safe to spend” means", symbol: "checkmark.shield.fill",
-                   steps: ["It's the money in your spending accounts, minus bills due before your next payday, money set aside and what's left in your budget categories.",
+                   steps: ["It's the money in your spending accounts. Take away bills and payments due before your next payday, money put aside and what's left in your budget.",
                            "Tap the safe to spend figure on Home to see every part."],
                    tip: nil, action: .tab(.home), actionTitle: "Open Home",
-                   keywords: ["safe to spend", "how much can i spend", "left", "afford", "worked out"]),
+                   keywords: ["safe to spend", "how much can i spend", "left", "afford", "worked out", "kept back", "reserved", "bills and payments", "commitments", "buffer", "extra money kept back"]),
         GuideTopic(id: "backup", title: "Back up your data", symbol: "externaldrive.fill",
                    steps: ["Open the More tab, then Backup & your data.",
                            "Tap Save a backup and keep the file in iCloud Drive or Files.",
@@ -240,7 +262,8 @@ enum AppGuide {
             (topic, topic.keywords.reduce(0) { $0 + (lower.contains($1) ? ($1.contains(" ") ? 3 : 2) : 0) }
                 + (lower.contains(topic.title.lowercased()) ? 4 : 0)
                 + (topic.id == "addLoan" && addsALoan(lower) ? 6 : 0)
-                + (topic.id == "automationOff" && notWorking(lower) ? 6 : 0))
+                + (topic.id == "automationOff" && notWorking(lower) && !aboutAStatement(lower) ? 6 : 0)
+                + (topic.id == "importTrouble" && aboutAStatement(lower) && (notWorking(lower) || failing(lower)) ? 6 : 0))
         }
         return scored.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }.map(\.0)
     }
@@ -256,6 +279,16 @@ enum AppGuide {
     private static func notWorking(_ lower: String) -> Bool {
         ["not working", "isn't working", "isnt working", "doesn't work", "doesnt work", "not saving", "not saved",
          "nothing saved", "stopped", "disabled", "turned off", "not showing", "isn't showing"].contains(where: lower.contains)
+    }
+
+    /// About a bank statement file rather than the automatic capture
+    private static func aboutAStatement(_ lower: String) -> Bool {
+        ["statement", "pdf", "csv", "bank file"].contains(where: lower.contains)
+    }
+
+    /// "My statement won't import", "can't read my PDF"
+    private static func failing(_ lower: String) -> Bool {
+        ["won't", "wont", "can't", "cant", "error", "failed", "fails", "problem", "wrong", "locked", "password"].contains(where: lower.contains)
     }
 
     /// Every topic as plain text, for the on-device model

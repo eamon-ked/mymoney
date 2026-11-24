@@ -30,6 +30,8 @@ struct Backup: Codable {
     var audit: [AuditDTO]
     /// Cards and account numbers tied to accounts; missing from backups made before they were kept
     var cardLinks: [CardLinkDTO]? = nil
+    /// Budgets others shared that were kept as theirs; missing from older backups
+    var receivedBudgets: [ReceivedBudget]? = nil
 
     /// What a restore would bring back, for the confirmation screen
     var summary: String {
@@ -384,7 +386,8 @@ extension LedgerStore {
                occurrences: fetch(OccurrenceRecord.self).map(OccurrenceDTO.init),
                reserves: fetch(ReserveRecord.self).map(ReserveDTO.init),
                audit: fetch(AuditRecord.self).map(AuditDTO.init),
-               cardLinks: fetch(CardLinkRecord.self).map(CardLinkDTO.init))
+               cardLinks: fetch(CardLinkRecord.self).map(CardLinkDTO.init),
+               receivedBudgets: ReceivedBudgetFile.app.load())
     }
 
     /// The backup as a file's contents. Dates keep full precision so schedules
@@ -532,6 +535,7 @@ extension LedgerStore {
         for r in backup.reserves { context.insert(r.record()) }
         for a in backup.audit { context.insert(a.record()) }
         for link in backup.cardLinks ?? [] { context.insert(link.record()) }
+        if let received = backup.receivedBudgets { try? ReceivedBudgetFile.app.save(received) }
         if note {
             context.insert(AuditRecord(action: "data.restored", subjectId: UUID(),
                                        summary: "Restored a backup from \(backup.createdAt.formatted(date: .abbreviated, time: .shortened))"))

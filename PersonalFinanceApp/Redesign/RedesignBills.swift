@@ -350,7 +350,7 @@ extension Redesign {
                                     end: frequency == nil ? start : hasEnd ? end : nil)
             let item = PlannedItem(id: editing?.id ?? UUID(), name: title, direction: direction, amount: value, isEstimate: estimate,
                                    schedule: schedule, accountId: accountId, categoryId: categoryId, debtId: editing?.debtId)
-            problem = app.attempt(editing != nil ? "Saved." : income ? "Expected income added." : "Bill added to your upcoming commitments.") {
+            problem = app.attempt(editing != nil ? "Saved." : income ? "Expected income added." : "Bill added.") {
                 try app.store.savePlannedItem(item, reminderDays: income ? nil : reminderDays, isTrial: income ? nil : isTrial)
             }
         }

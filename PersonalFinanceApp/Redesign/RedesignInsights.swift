@@ -74,7 +74,7 @@ extension Redesign {
             if let card = app.cards.first {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Credit isn't cash", systemImage: "creditcard").rdText(.detailStrong)
-                    Redesign.footnote("Your card has \(app.money(card.balance)) outstanding. Any credit still available to borrow is excluded from safe to spend.")
+                    Redesign.footnote("Your card has \(app.money(card.balance)) still to pay. Credit you could still borrow isn't counted in Safe to spend.")
                     Button { app.open(.account(card.id)) } label: {
                         HStack(spacing: 3) { Text("View credit card"); Image(systemName: "chevron.right") }
                             .rdText(.captionStrong).foregroundStyle(Theme.primary)
@@ -94,10 +94,10 @@ extension Redesign {
             if !app.setupComplete { return Text("Add the bank account or cash you spend from, and this will show what you can safely spend.") }
             if app.shortfall > 0 {
                 return Text("You have ") + app.amount(app.cash).fontWeight(.semibold) + Text(" in cash and ")
-                    + app.amount(app.reserved).fontWeight(.semibold) + Text(" held back for what's coming up. There is ")
-                    + app.amount(app.shortfall).fontWeight(.semibold) + Text(" still to cover.")
+                    + app.amount(app.reserved).fontWeight(.semibold) + Text(" kept back for bills and payments. You need ")
+                    + app.amount(app.shortfall).fontWeight(.semibold) + Text(" more to pay them all.")
             }
-            return Text("Your cash covers your recorded commitments, leaving ") + app.amount(app.safe).fontWeight(.semibold)
+            return Text("Your money covers your bills and payments, leaving ") + app.amount(app.safe).fontWeight(.semibold)
                 + Text(" safe to spend.")
         }
 
@@ -541,7 +541,7 @@ extension Redesign {
                     .rdPanel(padding: 14)
                 }
             }
-            Redesign.footnote("From your spendable accounts, with expected income and bills on their dates. Day-to-day spending isn't included.")
+            Redesign.footnote("From the accounts you spend from, with expected income and bills on their dates. Everyday spending isn't included.")
                 .padding(.top, 20)
         }
 
@@ -810,6 +810,10 @@ extension Redesign {
         @ViewBuilder private func topicBody(_ general: GuideTopic) -> some View {
             let topic = AppGuide.personalised(general, bankKeyword: bankKeyword)
             VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    ListenButton(text: Redesign.spoken(title: topic.title, steps: topic.steps, tip: topic.tip))
+                    if let video = GuideVideo.url(for: topic.id) { WatchButton(url: video) }
+                }
                 ForEach(Array(topic.steps.enumerated()), id: \.offset) { i, step in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text("\(i + 1)").rdText(.captionStrong).frame(width: 22, height: 22)
@@ -943,11 +947,11 @@ extension Redesign {
         private var faqs: [(String, String)] {
             [
                 ("How is Safe to Spend calculated?",
-                 "Your spendable cash (\(app.money(app.cash))) minus what's held back for unpaid bills, money set aside and your buffer (\(app.money(app.reserved))), with a minimum of zero. Loans and credit limits are never counted as cash. Your monthly budget isn't subtracted a second time."),
+                 "The money in accounts you spend from (\(app.money(app.cash))), minus what's kept back (\(app.money(app.reserved))): bills and payments not paid yet, money put aside and extra money kept back. It never goes below zero. Loans and credit limits are never counted as cash. Your monthly budget isn't taken away a second time."),
                 ("How does my credit card affect my cash?",
-                 "The outstanding card balance is money you owe, shown separately from cash. Available credit is borrowing capacity, not safe to spend. Paying the card reduces both cash and what you owe; it isn't counted as new spending."),
+                 "What you owe on the card is shown apart from your cash. Credit you could still use is borrowing, not Safe to spend. Paying the card lowers both your cash and what you owe. It isn't counted as new spending."),
                 ("I've already paid a bill. What should I do?",
-                 "Open the bill and choose Link Existing Payment if the payment is already in Activity. If it isn't, choose Record Payment. Paid bills are removed from unpaid commitments."),
+                 "Open the bill and choose Link Existing Payment if the payment is already in Activity. If it isn't, choose Record Payment. Paid bills no longer count as bills to pay."),
                 ("Can I correct a mistake?",
                  "Use Undo in the confirmation right after saving. You can also open any transaction in Activity and edit or delete it. To fix a balance, tap +, then More…, then A balance is wrong."),
                 ("Why do I have to turn the automation on myself?",

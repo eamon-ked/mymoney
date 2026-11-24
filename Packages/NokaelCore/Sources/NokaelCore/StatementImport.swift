@@ -19,11 +19,14 @@ public enum ImportError: Error, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .empty: return "The file has no rows."
-        case .unrecognisedColumns: return "Couldn't find date, description and amount columns. The first row should name the columns."
-        case .unreadableDate(let row, let text): return "Row \(row): \"\(text)\" isn't a date this app can read."
-        case .unreadableAmount(let row, let text): return "Row \(row): \"\(text)\" isn't an amount."
-        case .damaged: return "The file looks damaged: a quote mark is never closed, so some rows can't be read. Export it again from your bank."
+        case .empty: return "The app found no payments in this file. It may not be a bank statement."
+        case .unrecognisedColumns: return "The app can't find the date, the details and the amount in this file. It may not be a bank statement."
+        case .unreadableDate(let row, let text):
+            return text.trimmingCharacters(in: .whitespaces).isEmpty
+                ? "Row \(row) has no date, so the app can't read the list of payments."
+                : "Row \(row) has a date the app can't read: \"\(text)\"."
+        case .unreadableAmount(let row, let text): return "Row \(row) has an amount the app can't read: \"\(text)\"."
+        case .damaged: return "This file is broken, so some rows can't be read. Download it again from your bank."
         }
     }
 }
@@ -208,6 +211,12 @@ public enum StatementImport {
     static let balanceNames = ["balance", "running balance", "available balance", "ledger balance", "closing balance",
                                        "saldo", "kontostand", "solde", "الرصيد"]
 
+    /// Every column name the app knows, in any language, lowercased: a problem report may name these,
+    /// as they say nothing about the person
+    public static var knownColumnNames: Set<String> {
+        Set(dateNames + descriptionNames + amountNames + debitNames + creditNames + balanceNames)
+    }
+
     /// Every role found by its column's name, or nil when one is missing
     public static func columns(header: [String]) -> StatementColumns? {
         let c = columnsByName(header)
@@ -274,7 +283,9 @@ public enum StatementImport {
 
     /// Day-first formats come before month-first, as banks in the UAE and UK use them
     static let dateFormats = ["yyyy-MM-dd", "d/M/yyyy", "M/d/yyyy", "d-M-yyyy", "d.M.yyyy", "d MMM yyyy", "d-MMM-yyyy",
-                              "d MMM yy", "d-MMM-yy", "d/M/yy", "yyyy/M/d", "MMM d, yyyy"]
+                              "d MMM yy", "d-MMM-yy", "d/M/yy", "yyyy/M/d", "MMM d, yyyy",
+                              // Written without spaces, as Emirates NBD does: "01JUL26"
+                              "ddMMMyy", "ddMMMyyyy"]
 
     /// The first format that reads every date in the file
     /// When day-first and month-first both read every date ("03/04/2026"), the one that keeps the rows
@@ -315,7 +326,7 @@ public enum StatementImport {
         }
         // A date with something stuck to it, as a scanned page can read: "11/11/2026ł 00:57:13"
         let trimmed = text.trimmingCharacters(in: .whitespaces)
-        if let lead = trimmed.range(of: #"^(\d{1,4}[/.\-]\d{1,2}[/.\-]\d{1,4}|\d{1,2}[ \-][A-Za-z]{3,9}[ \-]\d{2,4})"#,
+        if let lead = trimmed.range(of: #"^(\d{1,4}[/.\-]\d{1,2}[/.\-]\d{1,4}|\d{1,2}[ \-][A-Za-z]{3,9}[ \-]\d{2,4}|\d{1,2}(?:[Jj][Aa][Nn]|[Ff][Ee][Bb]|[Mm][Aa][Rr]|[Aa][Pp][Rr]|[Mm][Aa][Yy]|[Jj][Uu][Nn]|[Jj][Uu][Ll]|[Aa][Uu][Gg]|[Ss][Ee][Pp]|[Oo][Cc][Tt]|[Nn][Oo][Vv]|[Dd][Ee][Cc])\d{2}(?:\d{2})?(?!\d))"#,
                                     options: .regularExpression), lead.upperBound < trimmed.endIndex {
             return f.date(from: String(trimmed[lead]))
         }

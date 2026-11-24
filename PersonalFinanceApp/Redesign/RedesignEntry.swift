@@ -97,7 +97,10 @@ extension Redesign {
                         get: { kind == .income ? "Income" : kind == .transfer ? "Transfer" : "Expense" },
                         set: { kind = $0 == "Income" ? .income : $0 == "Transfer" ? .transfer : .expense; categoryId = nil; defaultCategory() }))
                 }
-                if editing == nil && kind != .adjustment { describe }
+                if editing == nil && kind != .adjustment {
+                    describe
+                    PasteBankMessage()
+                }
                 AmountBox(label: kind == .adjustment ? "What the account really holds, in \(app.currency)" : "Amount in \(app.currency)",
                           text: $amount)
                 if kind != .transfer && kind != .adjustment {
@@ -133,7 +136,7 @@ extension Redesign {
                         }
                     }
                     Field(label: "Reason (needed)") { TextField("e.g. Bank fee I missed", text: $reason) }
-                    Redesign.explainer("For corrections only. To check against a bank statement, open the account and choose Check against a statement.")
+                    Redesign.explainer("For corrections only. To check against a bank statement, open the account and choose Check the balance.")
                 } else {
                     if !(kind == .expense && byCategory) {
                         CategoryChoice(label: "Category", selection: Binding(get: { categoryId }, set: { categoryId = $0; categoryTouched = true }),
@@ -791,7 +794,7 @@ extension Redesign {
             Task {
                 do {
                     let id = try await CaptureService.saveOnItsOwn(trace, in: app.store)
-                    problem = app.attempt("Saved as its own payment. It's on To check.", closing: false,
+                    problem = app.attempt("Saved as its own payment. It's on To do.", closing: false,
                                           undo: { try CaptureService.undoSaveOnItsOwn(id, trace: trace, in: app.store) }) {}
                 } catch {
                     problem = StoreError.from(error).errorDescription

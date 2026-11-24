@@ -215,6 +215,14 @@ extension Redesign {
         case importStatement(UUID?), newAccount(loan: Bool, kind: AccountKind? = nil, number: String? = nil), newCash, newCategory, editCategory(UUID), moveMoney(UUID)
         case loansInCategory(UUID), goal(UUID), reserve(UUID?, goal: Bool), goalMoney(UUID, adding: Bool)
         case payday, help, intelligence, ask, paywall(PlusFeature), billLink(UUID)
+        /// "You owe me" from someone's reminder link
+        case oweLink(OweLink)
+        /// A budget someone shared, to save or ignore
+        case budgetLink(BudgetLink)
+        /// Choosing which of a month's categories to share; `only` starts with just that one ticked
+        case shareBudget(month: String, only: UUID?)
+        /// A budget someone shared that was kept as theirs
+        case receivedBudget(UUID)
         var id: Self { self }
     }
 
@@ -331,6 +339,25 @@ extension Redesign {
         var today: Date { snapshot.today }
         var calendar: Calendar { snapshot.calendar }
         var isPlus: Bool { plus.isPlus }
+
+        /// Budgets others shared and you kept as theirs. Read from their own file; the counter makes screens redraw.
+        var receivedRevision = 0
+        var receivedBudgets: [ReceivedBudget] { _ = receivedRevision; return ReceivedBudgetFile.app.load() }
+
+        /// `addedTo`: the month of your budget it was also added to, if it was
+        @discardableResult
+        func keepReceived(_ link: BudgetLink, addedTo: String? = nil) throws -> ReceivedBudget {
+            let new = ReceivedBudget(link: link, receivedAt: Date(), addedTo: addedTo)
+            let list = ReceivedBudget.keeping(new, in: ReceivedBudgetFile.app.load())
+            try ReceivedBudgetFile.app.save(list)
+            receivedRevision += 1
+            return list.first { $0.month == new.month && $0.from == new.from } ?? new
+        }
+
+        func removeReceived(_ id: UUID) throws {
+            try ReceivedBudgetFile.app.save(ReceivedBudgetFile.app.load().filter { $0.id != id })
+            receivedRevision += 1
+        }
 
         /// The person's name from their profile, shown in the greeting and on the card
         var holder: String {
@@ -558,6 +585,15 @@ extension Redesign {
             case .monthEnd, .date: return "until \(end)"
             }
         }
+        /// When the money is needed by, for "You need … more": "before payday", "in the next 7 days", "by 30 Nov"
+        var shortByLabel: String {
+            let end = safeToSpend.periodEnd.formatted(.dateTime.day().month(.abbreviated))
+            switch safePeriod {
+            case .untilPayday: return snapshot.nextIncomeDate == nil ? "by \(end)" : "before payday"
+            case .week: return "in the next 7 days"
+            case .monthEnd, .date: return "by \(end)"
+            }
+        }
         /// Spendable money: the accounts safe to spend starts from
         var cash: Decimal { safeToSpend.spendableTotal.decimal }
         /// Held back for bills, savings, essentials and the buffer
@@ -585,11 +621,14 @@ extension Redesign {
         var hidesAccountNames: Bool { isEnhanced && privacy.hideAccountNames }
         var hidesCharts: Bool { isEnhanced && privacy.hideCharts }
 
-        /// An amount as text, or the currency and dots in Privacy Mode; `revealed` is a form's deliberate Show
+        /// An amount as text, or the currency and dots in Privacy Mode; `revealed` is a form's deliberate Show.
+        /// Easy to read: the local sign ($, £, ₹, AED…) and no ".00" on whole amounts, as in "$3,250" or "$45.50"
         func money(_ value: Decimal, revealed: Bool = false) -> String {
-            hidesAmounts && !revealed ? "\(currency) \(Redesign.hiddenDigits)"
-                : value.formatted(.currency(code: currency).presentation(.isoCode).locale(store.settings.locale)
-                    .precision(.fractionLength(Currency.scale(of: currency))))
+            if hidesAmounts && !revealed { return "\(currency) \(Redesign.hiddenDigits)" }
+            var exact = value, whole = Decimal()
+            NSDecimalRound(&whole, &exact, 0, .plain)
+            return value.formatted(.currency(code: currency).presentation(.standard).locale(store.settings.locale)
+                .precision(.fractionLength(value == whole ? 0 : Currency.scale(of: currency))))
         }
 
         func money(_ value: Money, revealed: Bool = false) -> String { money(value.decimal, revealed: revealed) }

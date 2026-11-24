@@ -90,6 +90,7 @@ extension Redesign {
             }
             .overlay(alignment: .top) { ToastView() }
             .modifier(PrivacyCover())
+            .modifier(SharedMessageReader())
             .sheet(item: $app.sheet) { first in
                 SheetStack(first: first)
                     .environment(app)
@@ -97,6 +98,7 @@ extension Redesign {
                     .environment(app.plus)
                     .preferredColorScheme(app.dark.map { $0 ? .dark : .light })
             }
+            .modifier(GentleAskTrigger(quiet: showingTour))
             .sheet(isPresented: $showingTour, onDismiss: { seenTour = true }) {
                 WelcomeTour().environment(app)
             }
@@ -117,6 +119,8 @@ extension Redesign {
                 case .importStatement: app.go(.accounts); app.open(.importStatement(nil))
                 case .person(let id): app.open(.account(id))
                 case .breakdown: app.go(.home); app.open(.breakdown)
+                case .owe(let link): app.close(); app.open(.oweLink(link))
+                case .budget(let link): app.go(.budget); app.open(.budgetLink(link))
                 case .tab(let t):
                     switch t {
                     case .home: app.go(.home)
@@ -229,15 +233,14 @@ extension Redesign {
                 }
                 Spacer()
                 PrivacyBadge().frame(minHeight: 44)
-                // Adding lives on the floating +, so only Budget keeps a button here
+                // Adding lives on the floating +, so only Budget keeps a button here: Reports, to see the plan against what was spent
                 if app.tab == .budget {
-                    Button {
-                        if let top = app.categories().max(by: { $0.spent < $1.spent }) { app.open(.category(top.id)) } else { app.open(.newCategory) }
-                    } label: {
+                    Button { app.show(.reports) } label: {
                         Image(systemName: "chart.bar").font(.title3.weight(.light)).frame(width: 44, height: 44)
                     }
                     .foregroundStyle(Theme.primary)
-                    .accessibilityLabel("Edit category budgets")
+                    .accessibilityLabel("Reports")
+                    .accessibilityIdentifier("budgetReports")
                 }
             }
             .frame(minHeight: 44)

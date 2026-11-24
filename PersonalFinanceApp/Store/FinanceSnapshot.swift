@@ -548,6 +548,23 @@ struct FinanceSnapshot {
         return GoalCalculator.progress(saved: goal.amount, target: target, targetDate: goal.targetDate, today: today, calendar: calendar)
     }
 
+    /// The main pay's dates from today up to a date: the biggest regular money coming into an account you spend from
+    func paydays(through date: Date) -> [Date] {
+        let spendable = Set(accounts.filter(\.spendable).map(\.id))
+        let pay = items.filter { $0.direction == .inflow && $0.accountId.map(spendable.contains) ?? false }
+            .max { $0.amount.minorUnits < $1.amount.minorUnits }
+        guard let pay else { return [] }
+        return RecurrenceEngine.dates(for: pay.schedule, from: calendar.startOfDay(for: today), through: endOfDay(date), calendar: calendar)
+    }
+
+    /// What to put into a goal each payday to reach it by its date; nil without a date, a payday or anything left
+    func paydayPlan(for goal: Reserve) -> (amount: Money, next: Date, count: Int)? {
+        guard let target = goal.target, let date = goal.targetDate else { return nil }
+        let remaining = Money.max(target - goal.amount, .zero(target.currency))
+        return GoalCalculator.perPayday(remaining: remaining, paydays: paydays(through: date), today: today,
+                                        until: date, calendar: calendar)
+    }
+
     var activeReservesTotal: Money { reserves.map(\.amount).sum(currency) }
 
     /// Setup is complete enough for a reliable safe-to-spend

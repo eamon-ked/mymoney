@@ -47,7 +47,20 @@ extension Redesign {
                 row("star", "Nokael Plus", app.plus.currentPlan.map { "\($0) plan" } ?? "What Plus adds") { app.show(.plus) }
                 line
                 row("questionmark", "Help & Support", "Answers and how things work") { app.show(.help) }
+                line
+                tellAFriend
             }
+        }
+
+        /// Anyone can share the app, whether or not they have a month to show. The link goes to the
+        /// friend page, which carries the free-month code and then the App Store.
+        private var tellAFriend: some View {
+            ShareLink(item: Redesign.friendLink, subject: Text("Nokael Money"), message: Text(Redesign.tellAFriendMessage)) {
+                rowLabel("heart", "Tell a friend", "Share the app and a free month of Plus", chevron: false)
+            }
+            .buttonStyle(.plain)
+            .simultaneousGesture(TapGesture().onEnded { GentleAskMemory.friendDone() })
+            .accessibilityIdentifier("tellAFriend")
         }
 
         private var backupLine: String {
@@ -66,27 +79,31 @@ extension Redesign {
         private var line: some View { Rectangle().fill(Theme.border.opacity(0.5)).frame(height: 1).padding(.leading, 68) }
 
         private func row(_ symbol: String, _ title: String, _ subtitle: String, plus: Bool = false, action: @escaping () -> Void) -> some View {
-            Button(action: action) {
-                HStack(spacing: 14) {
-                    Image(systemName: symbol).font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(Theme.primary)
-                        .frame(width: 38, height: 38)
-                        .background(Theme.primary.opacity(0.075), in: Circle())
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(title).rdText(.cardTitle)
-                            if plus && !app.isPlus { PlusTag() }
-                        }
-                        Text(subtitle).rdText(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+            Button(action: action) { rowLabel(symbol, title, subtitle, plus: plus) }
+                .buttonStyle(.plain)
+        }
+
+        private func rowLabel(_ symbol: String, _ title: String, _ subtitle: String, plus: Bool = false, chevron: Bool = true) -> some View {
+            HStack(spacing: 14) {
+                Image(systemName: symbol).font(.system(size: 16, weight: .regular))
+                    .foregroundStyle(Theme.primary)
+                    .frame(width: 38, height: 38)
+                    .background(Theme.primary.opacity(0.075), in: Circle())
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(title).rdText(.cardTitle)
+                        if plus && !app.isPlus { PlusTag() }
                     }
-                    Spacer(minLength: 8)
+                    Text(subtitle).rdText(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if chevron {
                     Image(systemName: "chevron.right").font(.caption.weight(.medium)).foregroundStyle(Theme.muted.opacity(0.7))
                 }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 64)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 64)
+            .contentShape(Rectangle())
         }
     }
 

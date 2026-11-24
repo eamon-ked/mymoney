@@ -198,7 +198,7 @@ final class JourneyUITests: XCTestCase {
         let separate = app.buttons["separatePayment"]
         XCTAssertTrue(separate.waitForExistence(timeout: 5))
         separate.tap()
-        expect("Saved as its own payment. It's on To check.", "The joined message is its own payment again")
+        expect("Saved as its own payment. It's on To do.", "The joined message is its own payment again")
         // Delete the entry, then bring it back from its record
         let delete = app.buttons["Delete"].firstMatch
         XCTAssertTrue(delete.waitForExistence(timeout: 5))
@@ -475,6 +475,27 @@ final class JourneyUITests: XCTestCase {
         expect("AED 34,801.78", "What's owed drops by the principal only")
     }
 
+    /// Setup says back the balance before saving, checks it on the last screen, and Home starts with one next step
+    @MainActor
+    func testSetupSaysBackTheBalanceAndHomeShowsTheNextStep() {
+        launch(["-uiTesting"])
+        app.buttons["getStarted"].tap()
+        app.buttons["continue"].tap()
+        let enter = app.buttons["enterBalance"]
+        XCTAssertTrue(enter.waitForExistence(timeout: 5))
+        enter.tap()
+        type("1500", into: "openingBalance")
+        XCTAssertTrue(app.staticTexts["startPreview"].waitForExistence(timeout: 3), "Says what it will start with")
+        app.buttons["saveAccount"].tap()
+        XCTAssertTrue(app.buttons["changeBalance"].waitForExistence(timeout: 5), "The balance can be changed before Home")
+        app.buttons["finish"].tap()
+        // The one-time "3 things to know" comes first
+        let gotIt = app.buttons["Got it"]
+        if gotIt.waitForExistence(timeout: 4) { gotIt.tap() }
+        XCTAssertTrue(app.buttons["startHereNext"].waitForExistence(timeout: 8), "Home shows the next step")
+        XCTAssertTrue(button("Add payday").exists, "After the balance comes payday")
+    }
+
     @MainActor
     func testSavingTowardsAGoal() {
         launch(["-demoData", "-plus", "-tab", "budget"])
@@ -523,7 +544,7 @@ final class JourneyUITests: XCTestCase {
         XCTAssertTrue(week.waitForExistence(timeout: 5))
         week.tap()
         app.buttons["Close"].firstMatch.tap()
-        expect("for the next 7 days", "Home shows the chosen period")
+        expect("next 7 days", "Home shows the chosen period")
         // Leave the next run on the usual period
         app.descendants(matching: .any)["safeToSpend"].tap()
         XCTAssertTrue(app.buttons["Until payday"].waitForExistence(timeout: 5))
@@ -616,6 +637,25 @@ final class JourneyUITests: XCTestCase {
         let export = button("Export all entries")
         tapScrolling(export, "Export")
         XCTAssertFalse(element("Your money, tracked automatically").waitForExistence(timeout: 2), "Export doesn't ask for Plus")
+    }
+
+    /// Anyone can share the app from More, with no finished month needed
+    @MainActor
+    func testTellAFriendOpensShareSheet() {
+        launch(["-demoData", "-noPlus", "-tab", "more"])
+        tapScrolling(button("Tell a friend"), "Tell a friend")
+        let sheet = app.otherElements["ActivityListView"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "The share sheet opens")
+    }
+
+    /// The occasional "tell a friend" popup on Home: share, not now, or don't ask again
+    @MainActor
+    func testTellAFriendPopup() {
+        launch(["-demoData", "-noPlus", "-askFriend"])
+        XCTAssertTrue(element("Know someone who'd like this?").waitForExistence(timeout: 8), "The popup appears on Home")
+        XCTAssertTrue(app.buttons["askShare"].exists, "It offers to share")
+        app.buttons["askNever"].tap()
+        XCTAssertTrue(element("Know someone who'd like this?").waitForNonExistence(timeout: 5), "Don't ask again closes it")
     }
 
     @MainActor

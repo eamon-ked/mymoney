@@ -56,6 +56,18 @@ public enum GoalCalculator {
         return ((b.year ?? 0) - (a.year ?? 0)) * 12 + ((b.month ?? 0) - (a.month ?? 0)) + 1
     }
 
+    /// What to put aside each payday to reach the target by its date: what's left split over the
+    /// paydays from today up to the date, rounded up. Nil when nothing is left or no payday comes first.
+    public static func perPayday(remaining: Money, paydays: [Date], today: Date, until date: Date,
+                                 calendar: Calendar) -> (amount: Money, next: Date, count: Int)? {
+        guard remaining.isPositive else { return nil }
+        let start = calendar.startOfDay(for: today)
+        let end = calendar.startOfDay(for: date)
+        let ahead = paydays.filter { calendar.startOfDay(for: $0) >= start && calendar.startOfDay(for: $0) <= end }.sorted()
+        guard let next = ahead.first else { return nil }
+        return (perMonth(remaining, months: ahead.count), next, ahead.count)
+    }
+
     /// Splits what's left evenly, rounding up so the target is met
     static func perMonth(_ remaining: Money, months: Int) -> Money {
         let m = Int64(max(months, 1))

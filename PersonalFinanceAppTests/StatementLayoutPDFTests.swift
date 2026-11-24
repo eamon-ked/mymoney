@@ -235,6 +235,38 @@ struct StatementLayoutPDFTests {
         #expect(read[2].description == "SHOP PURCHASE - MAMA NJERI SOKO LA JUMLA")
     }
 
+    /// Dates written "04JUL26", the description's name centred far to the right of where its text starts,
+    /// each description on several short lines, one of them starting with a date, and balances ending in "Cr"
+    @Test func datesWithoutSpacesAndAFarAwayDescriptionName() async throws {
+        var items = [Text(text: "Example Bank", x: 40, y: 30)]
+        for (name, x) in [("Date", 52.0), ("Details", 190.0), ("Debit", 337.0), ("Credit", 424.0), ("Balance", 508.0)] {
+            items.append(Text(text: name, x: x, y: 70))
+        }
+        items += [Text(text: "01JUL26", x: 50, y: 90), Text(text: "BROUGHT FORWARD", x: 99, y: 90),
+                  Text(text: "1.99Cr", x: 560, y: 90, right: true)]
+        let rows: [(String, [String], String, String, String)] = [
+            ("04JUL26", ["TRANSFER", "REF: 4471", "FROM SAMPLE CO", "VALUE DATE:03-07-2026"], "", "50.00", "51.99Cr"),
+            ("05JUL26", ["POS-PURCHASE", "CARD 9999", "CORNER SHOP", "03-07-2026", "VALUE DATE:03-07-2026"], "10.54", "", "41.45Cr"),
+            ("11JUL26", ["SALARY", "FOR JULY"], "", "1,200.00", "1,241.45Cr"),
+        ]
+        var y: CGFloat = 112
+        for r in rows {
+            items.append(Text(text: r.0, x: 50, y: y))
+            for (k, line) in r.1.enumerated() { items.append(Text(text: line, x: 99, y: y + CGFloat(k) * 10)) }
+            if !r.2.isEmpty { items.append(Text(text: r.2, x: 376, y: y, right: true)) }
+            if !r.3.isEmpty { items.append(Text(text: r.3, x: 461, y: y, right: true)) }
+            items.append(Text(text: r.4, x: 560, y: y, right: true))
+            y += CGFloat(r.1.count) * 10 + 14
+        }
+        let (grid, read) = try await read(Self.pdf(items), currency: "AED")
+        #expect(read.map(\.amount) == [money("50", "AED"), money("-10.54", "AED"), money("1200", "AED")])
+        #expect(read.map { Self.calendar.dateComponents([.year, .month, .day], from: $0.date) }
+                == [(2026, 7, 4), (2026, 7, 5), (2026, 7, 11)].map { DateComponents(year: $0.0, month: $0.1, day: $0.2) })
+        #expect(read[1].description == "POS-PURCHASE CARD 9999 CORNER SHOP 03-07-2026 VALUE DATE:03-07-2026")
+        // Only the dates start rows: nothing is left in the date column but the date
+        #expect(grid.dropFirst().allSatisfy { !$0[0].contains(" ") })
+    }
+
     static func day(_ y: Int, _ m: Int, _ d: Int) -> Date {
         calendar.date(from: DateComponents(year: y, month: m, day: d, hour: 12))!
     }

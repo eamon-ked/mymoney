@@ -171,4 +171,28 @@ struct CaptureServiceTests {
         let record = try #require(store.entryRecord(newId))
         #expect(!record.needsReview && record.source == .applePay)
     }
+
+    /// A deposit alert with no shop name asks Apple Intelligence for one. If it's slow to wake, Shortcuts
+    /// stops the automation and the message is lost, so the app stops waiting after a few seconds.
+    @Test func aSlowAppleIntelligenceIsNotWaitedFor() async {
+        let start = ContinuousClock.now
+        let slow: String? = await CaptureService.withinAITimeLimit(.milliseconds(200)) {
+            try await Task.sleep(for: .seconds(30))
+            return "Too late"
+        }
+        #expect(slow == nil)
+        #expect(ContinuousClock.now - start < .seconds(5))
+
+        let quick: String? = await CaptureService.withinAITimeLimit(.seconds(5)) { "Grocer" }
+        #expect(quick == "Grocer")
+
+        // An AI step that ignores being stopped still doesn't hold the message up
+        let stubborn: String? = await CaptureService.withinAITimeLimit(.milliseconds(200)) {
+            let end = ContinuousClock.now + .seconds(2)
+            while ContinuousClock.now < end { await Task.yield() }
+            return "Too late"
+        }
+        #expect(stubborn == nil)
+    }
 }
+

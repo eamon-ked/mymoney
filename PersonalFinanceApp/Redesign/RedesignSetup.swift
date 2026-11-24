@@ -99,7 +99,13 @@ extension Redesign {
         }
 
         private func finish() {
-            try? app.store.updateSettings { $0.onboardingDone = true; $0.onboardingStep = Self.last }
+            // They checked their balances on the last screen; Home's Start here card takes it from there
+            try? app.store.updateSettings {
+                $0.onboardingDone = true; $0.onboardingStep = Self.last
+                for mark in [FinanceSnapshot.startHereOn, FinanceSnapshot.startHereBalance] where !$0.dismissedFindings.contains(mark) {
+                    $0.dismissedFindings.append(mark)
+                }
+            }
             Notifications.startWithMonthReview()
         }
     }
@@ -246,9 +252,9 @@ extension Redesign {
 
         var body: some View {
             StepPage(title: app.accounts.isEmpty ? "Add your main account" : "Add another account",
-                     detail: cash ? "The cash you have on you now."
-                        : typing ? "What your bank app shows as the balance right now."
-                        : "Import a statement and the app starts from your bank's own balance, with your recent spending already in.") {
+                     detail: cash ? "How much cash do you have on you now?"
+                        : typing ? "How much money is in this account now? Look in your bank app. You can change it later."
+                        : "Bring in a bank statement. The app then starts from your bank's own balance, with your recent spending already in.") {
                 VStack(alignment: .leading, spacing: 16) {
                     Picker("Kind", selection: $cash) {
                         Text("Bank account").tag(false)
@@ -262,8 +268,15 @@ extension Redesign {
                         }
                     }
                     if cash || typing {
-                        AmountBox(label: cash ? "Cash on you" : "Balance today", text: $amount, autofocus: false,
+                        AmountBox(label: cash ? "Cash on you" : "Money in this account now", text: $amount, autofocus: false,
                                   identifier: "openingBalance", keyboardDone: false)
+                        // Says back what will be saved, so a slip is seen before it's kept
+                        if let money = app.parse(amount), !money.isNegative, !amount.isEmpty {
+                            Text(private: "You will start with \(app.money(money)) in \(cash ? "Cash" : finalName).")
+                                .rdText(.detail).foregroundStyle(Theme.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("startPreview")
+                        }
                     } else {
                         Redesign.footnote("Download it from your bank's app or website as CSV (sometimes called Excel), and save it to Files.")
                     }
@@ -346,6 +359,7 @@ extension Redesign {
         @State private var different = false
         @State private var amount = ""
         @State private var problem: String?
+        @State private var askBelowZero = false
 
         var body: some View {
             let balance = accountId.map { app.snapshot.balance($0) } ?? .zero(app.currency)
@@ -359,7 +373,7 @@ extension Redesign {
                 }
             } actions: {
                 if different {
-                    Button("Use this balance", action: save).buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("useBalance")
+                    Button("Use this balance", action: check).buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("useBalance")
                     Button("It's the same after all") { different = false; problem = nil }.buttonStyle(QuietButtonStyle())
                 } else {
                     Button("Yes, that's right", action: next).buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("balanceRight")
@@ -367,6 +381,18 @@ extension Redesign {
                         .accessibilityIdentifier("balanceDifferent")
                 }
             }
+            .confirmationDialog("Is that right?", isPresented: $askBelowZero, titleVisibility: .visible) {
+                Button("Yes", action: save)
+                Button("Change it", role: .cancel) {}
+            } message: {
+                Text("This means the account is \(app.parse(amount).map { app.money($0.magnitude) } ?? "") below zero.")
+            }
+        }
+
+        /// Below zero is real for an overdrawn account, but asked about first
+        private func check() {
+            guard let money = app.parse(amount) else { problem = "Enter the balance as a number."; return }
+            if money.isNegative { askBelowZero = true } else { save() }
         }
 
         private func save() {
@@ -386,11 +412,24 @@ extension Redesign {
         let finish: () -> Void
 
         var body: some View {
-            StepPage(title: "You're ready",
-                     detail: "Home shows what's safe to spend. Your pay, bills and a budget make it truer; Home will help you add them.") {
-                Divided(items: app.accounts) { AccountRow(account: $0, compact: true) }
-                    .padding(.horizontal, 16)
-                    .rdPanel(padding: 0)
+            StepPage(title: "Is this right?",
+                     detail: "Check the money in each account. If a number is wrong, change it now.") {
+                VStack(alignment: .leading, spacing: 12) {
+                    Divided(items: app.accounts) { AccountRow(account: $0, compact: true) }
+                        .padding(.horizontal, 16)
+                        .rdPanel(padding: 0)
+                    ForEach(app.accounts.filter { app.store.openingEntry(for: $0.id) != nil }) { account in
+                        Button(app.accounts.count == 1 ? "Not right? Change it" : "Change \(app.accountLabel(account.id))") {
+                            app.open(.startingAmount(account.id))
+                        }
+                        .buttonStyle(QuietButtonStyle())
+                        .accessibilityIdentifier("changeBalance")
+                    }
+                    Text("Next, Home shows you what to do, one step at a time.")
+                        .rdText(.body).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
+                }
             } actions: {
                 Button("Go to Home", action: finish).buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("finish")
                 Button("Add another account", action: addAnother).buttonStyle(QuietButtonStyle()).accessibilityIdentifier("addAnother")

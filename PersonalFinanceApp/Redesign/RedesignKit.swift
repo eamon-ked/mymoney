@@ -438,7 +438,7 @@ extension Redesign {
                 .padding(.vertical, 22)
                 HStack(alignment: .bottom) {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("Outstanding balance").rdText(.caption).foregroundStyle(.white.opacity(0.6))
+                        Text("Still to pay").rdText(.caption).foregroundStyle(.white.opacity(0.6))
                         balance.rdText(.figure).fontWeight(.regular)
                     }
                     Spacer()

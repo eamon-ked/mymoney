@@ -299,6 +299,27 @@ extension CaptureService {
         return await finishRun(capture, trace: trace, store: store, isPlus: isPlus, dryRun: dryRun, finish: finish)
     }
 
+    /// A bank message the person shared or pasted in themselves, for one that was missed or when there's no
+    /// automation. Read and saved the same way, but the person chose it, so it doesn't need Plus and any sender
+    /// is fine. `sharedAt` is when it was shared; a date in the message itself wins.
+    static func runSharedMessage(_ message: String, sharedAt: Date? = nil, store: LedgerStore, useAI: Bool = true) async -> Run {
+        let arrived = sharedAt ?? store.now()
+        var trace = CaptureTrace(date: arrived, source: .sms)
+        func finish(_ outcome: Outcome?, _ capture: Capture?, _ trace: CaptureTrace) -> Run {
+            // Kept out of the bank-message log, which shows the automation is running
+            store.noteCaptureTrace(trace)
+            return Run(outcome: outcome, trace: trace, capture: capture)
+        }
+        trace.add(CaptureTrace.reachedTitle, .done, "You shared it yourself")
+        let reading = await examine(message: message, store: store, date: arrived, useAI: useAI, fromBank: false)
+        guard case .capture(let capture) = reading else {
+            if case .ignored(let reason) = reading { trace.add(CaptureTrace.readTitle, .failed, reason.sentence) }
+            return finish(.skipped("No payment was found in that message."), nil, trace)
+        }
+        trace.add(CaptureTrace.readTitle, .done, CaptureTrace.describe(capture))
+        return await finishRun(capture, trace: trace, store: store, isPlus: true, byHand: true, dryRun: false, finish: finish)
+    }
+
     /// A Wallet tap from the Transaction automation, the same way
     static func runCardPurchase(_ capture: Capture, store: LedgerStore, isPlus: Bool, dryRun: Bool = false) async -> Run {
         var trace = CaptureTrace(date: store.now(), source: .applePay)
@@ -324,8 +345,8 @@ extension CaptureService {
         }?.id
     }
 
-    private static func finishRun(_ capture: Capture, trace start: CaptureTrace, store: LedgerStore, isPlus: Bool, dryRun: Bool,
-                                  finish: (Outcome?, Capture?, CaptureTrace) -> Run) async -> Run {
+    private static func finishRun(_ capture: Capture, trace start: CaptureTrace, store: LedgerStore, isPlus: Bool, byHand: Bool = false,
+                                  dryRun: Bool, finish: (Outcome?, Capture?, CaptureTrace) -> Run) async -> Run {
         var trace = start
         if capture.source == .sms { trace.read = CaptureTrace.Read(capture) }
         guard isPlus else {
@@ -333,7 +354,7 @@ extension CaptureService {
             trace.add(dryRun ? "Would be saved" : CaptureTrace.savedTitle, .notReached, "Not tried")
             return finish(.needsPlus, capture, trace)
         }
-        trace.add(CaptureTrace.plusTitle, .done, "On")
+        trace.add(CaptureTrace.plusTitle, .done, byHand ? "Not needed, because you shared it yourself" : "On")
         if dryRun {
             do {
                 let plan = try await decide(capture, in: store)

@@ -164,6 +164,10 @@ enum CaptureService {
         }
         // The other bank already told of this move between your accounts
         if let transfer = store.pairOwnTransfer(id) { return .merged(transfer) }
+        // The person said what the last message like this really was: do the same, still to check
+        if let changed = store.applyCaptureRule(to: id) { return .saved(changed) }
+        // Pay the plan expects: it's settled, so the payday reminder doesn't ask for it again
+        if isIncome { try? store.linkExpectedIncome() }
         return .saved(id)
     }
 
@@ -233,7 +237,7 @@ enum CaptureService {
     @discardableResult
     static func saveOnItsOwn(_ trace: CaptureTrace, in store: LedgerStore) async throws -> UUID {
         guard let read = trace.readDetails(currency: store.currency) else {
-            throw StoreError.invalid("This record doesn't say enough about the payment to add it. Add it yourself with +.")
+            throw StoreError.invalid("This doesn't say enough about the payment to add it. Add it yourself with +.")
         }
         var capture = read.capture
         capture.text = "on its own \(trace.id)"
@@ -256,15 +260,9 @@ enum CaptureService {
     }
 
     /// "Same payment": the entry flagged as maybe the same goes, and its message counts as joined into the other
-    static func confirmSame(_ entryId: UUID, as other: UUID, in store: LedgerStore) throws {
-        try store.void(entryId, reason: "The same payment as another bank message")
-        try store.markReviewed(other)
-        for var trace in store.captureTraces where trace.entryId == entryId {
-            trace.entryId = other
-            trace.joined = true
-            trace.maybeSameAs = nil
-            store.updateCaptureTrace(trace)
-        }
+    @discardableResult
+    static func confirmSame(_ entryId: UUID, as other: UUID, in store: LedgerStore) throws -> LedgerStore.Merge {
+        try store.merge(entryId, into: other)
     }
 
     /// "Separate payments": both stay, and the question goes
@@ -371,8 +369,10 @@ enum CaptureService {
         return await withCheckedContinuation { (done: CheckedContinuation<T?, Never>) in
             answer.done = done
             let job = Task.detached { answer.give((try? await work()) ?? nil) }
-            Task.detached {
-                try? await Task.sleep(for: limit)
+            // The deadline runs on its own clock, not on Swift's shared task threads: when those are busy,
+            // a sleeping task can wake seconds late and Shortcuts would stop the automation first
+            let (seconds, atto) = limit.components
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + Double(seconds) + Double(atto) / 1e18) {
                 job.cancel()
                 answer.give(nil)
             }
@@ -455,10 +455,13 @@ enum CaptureService {
     }
 
     static func category(for merchant: String, income: Bool, snapshot: FinanceSnapshot, store: LedgerStore) async throws -> LedgerAccountRecord {
-        let options = income ? snapshot.incomeCategories : snapshot.expenseCategories
+        // Only categories the person uses: one they turned off would hide the payment from their budget
+        let kindWanted: AccountKind = income ? .income : .expense
+        let every = snapshot.accountRecords.filter { $0.kind == kindWanted }
+        let options = every.filter { !$0.archived }
         let kind: AccountKind = income ? .income : .expense
         let history = confirmedHistory(income: income, snapshot: snapshot)
-        if let id = confirmedCategory(for: merchant, income: income, snapshot: snapshot), let found = snapshot.account(id) {
+        if let id = confirmedCategory(for: merchant, income: income, snapshot: snapshot), let found = snapshot.account(id), !found.archived {
             return found
         }
         if let name = CategoryRules.guess(merchant, income: income, categories: options.map(\.name)),
@@ -496,7 +499,7 @@ enum CaptureService {
         }
         #endif
         let fallback = income ? "Other income" : "Other spending"
-        if let found = options.first(where: { $0.name == fallback }) { return found }
+        if let found = options.first(where: { $0.name == fallback }) ?? every.first(where: { $0.name == fallback }) { return found }
         return try store.createCategory(name: fallback, kind: kind, group: "Other", icon: "ellipsis.circle.fill")
     }
 

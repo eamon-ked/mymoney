@@ -197,11 +197,13 @@ extension Redesign {
         let title: String
         var action: String?
         var onTap: (() -> Void)?
+        @Environment(\.dynamicTypeSize) private var typeSize
 
         var body: some View {
-            HStack {
+            // Side by side, or the action under the title at the largest text sizes so neither breaks inside a word
+            (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout())) {
                 Text(title).rdText(.section)
-                Spacer()
+                if !typeSize.isAccessibilitySize { Spacer() }
                 if let action {
                     Button(action) { onTap?() }
                         .rdText(.detail)
@@ -251,15 +253,27 @@ extension Redesign {
     struct DetailRow: View {
         let label: String
         let value: String
+        @Environment(\.dynamicTypeSize) private var typeSize
 
         var body: some View {
-            HStack(alignment: .firstTextBaseline, spacing: 16) {
-                Text(label).foregroundStyle(Theme.muted)
-                Spacer()
-                Text(private: value).fontWeight(.medium).monospacedDigit().multilineTextAlignment(.trailing)
+            // At the largest text sizes the value goes under its label, so neither breaks mid-word
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(label).foregroundStyle(Theme.muted)
+                    Text(private: value).fontWeight(.medium).monospacedDigit()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .rdText(.detail)
+                .padding(.vertical, 15)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    Text(label).foregroundStyle(Theme.muted)
+                    Spacer()
+                    Text(private: value).fontWeight(.medium).monospacedDigit().multilineTextAlignment(.trailing)
+                }
+                .rdText(.detail)
+                .padding(.vertical, 15)
             }
-            .rdText(.detail)
-            .padding(.vertical, 15)
         }
     }
 
@@ -289,7 +303,7 @@ extension Redesign {
         var body: some View {
             VStack(spacing: 8) {
                 Image(systemName: "eye.slash").font(.system(size: 18, weight: .light))
-                Text("Chart hidden in Privacy Mode").rdText(.caption)
+                Text("Chart hidden").rdText(.caption)
             }
             .foregroundStyle(Theme.muted)
             .frame(maxWidth: .infinity, minHeight: height)
@@ -359,7 +373,7 @@ extension Redesign {
             case .upcoming:
                 let days = Calendar.current.dateComponents([.day], from: today, to: bill.due).day ?? 0
                 let when = days <= 0 ? "Today" : days == 1 ? "Tomorrow" : "In \(days) days"
-                return bill.isEstimate ? "\(when) · est." : when
+                return bill.isEstimate ? "\(when) · may change" : when
             }
         }
 
@@ -391,26 +405,92 @@ extension Redesign {
     struct Pills: View {
         let options: [String]
         @Binding var selection: String
+        @Environment(\.dynamicTypeSize) private var typeSize
 
         var body: some View {
-            HStack(spacing: 4) {
-                ForEach(options, id: \.self) { option in
-                    Button {
-                        withAnimation(.snappy(duration: 0.2)) { selection = option }
-                    } label: {
-                        Text(option)
-                            .rdText(.captionStrong)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, minHeight: 36)
-                            .foregroundStyle(selection == option ? Theme.onPrimary : Theme.muted)
-                            .background(selection == option ? Theme.primary : .clear, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selection == option ? .isSelected : [])
+            // One row normally; at the largest text sizes they wrap onto more lines instead of being cut off.
+            // Chosen by text size, not ViewThatFits: that measures off the main thread, which this view can't run on.
+            if typeSize.isAccessibilitySize {
+                Wrap(spacing: 6) {
+                    ForEach(options, id: \.self) { Pill(option: $0, wrapped: true, selection: $selection) }
                 }
+            } else {
+                HStack(spacing: 4) {
+                    ForEach(options, id: \.self) { Pill(option: $0, wrapped: false, selection: $selection) }
+                }
+                .padding(4)
+                .background(Theme.secondary.opacity(0.8), in: Capsule())
             }
-            .padding(4)
-            .background(Theme.secondary.opacity(0.8), in: Capsule())
+        }
+    }
+
+    /// One option of Pills: inside the shared capsule, or a capsule of its own once the options wrap
+    struct Pill: View {
+        let option: String
+        let wrapped: Bool
+        @Binding var selection: String
+
+        var body: some View {
+            let chosen = selection == option
+            Button {
+                withAnimation(.snappy(duration: 0.2)) { selection = option }
+            } label: {
+                Text(option)
+                    .rdText(.captionStrong)
+                    .lineLimit(1)
+                    .minimumScaleFactor(wrapped ? 0.6 : 1)
+                    .padding(.horizontal, wrapped ? 16 : 0)
+                    .frame(maxWidth: wrapped ? nil : .infinity, minHeight: wrapped ? 44 : 36)
+                    .foregroundStyle(chosen ? Theme.onPrimary : Theme.muted)
+                    .background(chosen ? Theme.primary : wrapped ? Theme.secondary.opacity(0.8) : .clear, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(chosen ? .isSelected : [])
+        }
+    }
+
+    /// Lays its children out left to right, starting a new line when the next one won't fit
+    struct Wrap: Layout {
+        var spacing: CGFloat = 8
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let width = proposal.width ?? .infinity
+            let rows = arrange(subviews, width: width)
+            let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(0, rows.count - 1))
+            return CGSize(width: proposal.width ?? rows.map(\.width).max() ?? 0, height: height)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            var y = bounds.minY
+            for row in arrange(subviews, width: bounds.width) {
+                var x = bounds.minX
+                for (index, size) in row.items {
+                    subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                    x += size.width + spacing
+                }
+                y += row.height + spacing
+            }
+        }
+
+        private struct Row { var items: [(Int, CGSize)] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+        private func arrange(_ subviews: Subviews, width: CGFloat) -> [Row] {
+            var rows: [Row] = []
+            var row = Row()
+            for index in subviews.indices {
+                var size = subviews[index].sizeThatFits(.unspecified)
+                size.width = min(size.width, width)
+                if !row.items.isEmpty && row.width + spacing + size.width > width {
+                    rows.append(row)
+                    row = Row()
+                }
+                row.width += (row.items.isEmpty ? 0 : spacing) + size.width
+                row.height = max(row.height, size.height)
+                row.items.append((index, size))
+            }
+            if !row.items.isEmpty { rows.append(row) }
+            return rows
         }
     }
 

@@ -100,7 +100,7 @@ final class GuideVideoTests: XCTestCase {
         let menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Category")).firstMatch
         tap(menu, "Category")
         tap(app.buttons["Groceries"].firstMatch, "Groceries")
-        say("Tap Save transaction")
+        say("Tap Save")
         tap(app.buttons["saveEntry"], "Save")
         say("Done. Safe to spend updates straight away.", hold: 3)
         end()

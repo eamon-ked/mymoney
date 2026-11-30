@@ -81,7 +81,7 @@ extension Notifications {
                               date: store.now(), key: UUID())
             return nil
         } catch {
-            return String(localized: "Open Bills to record \(item.name). \(StoreError.from(error).errorDescription ?? "")")
+            return String(localized: "Open Bills to mark \(item.name) as paid. \(StoreError.from(error).errorDescription ?? "")")
         }
     }
 
@@ -118,7 +118,7 @@ extension Notifications {
         let amount = MoneyFormat.string(capture.amount)
         let shop = capture.merchant.isEmpty ? (category?.name ?? "") : capture.merchant
         let info = ["entryId": record.id.uuidString]
-        let safe = SafePeriod.safeToSpend(s).amount.map { String(localized: "Safe to Spend \(MoneyFormat.string($0))") }
+        let safe = SafePeriod.safeToSpend(s).amount.map { String(localized: "Safe to spend \(MoneyFormat.string($0))") }
 
         if capture.direction == .received, isPay(capture, category: category, in: s) {
             await post("pay-\(record.id)", kind: .payArrived, title: String(localized: "Pay arrived"),

@@ -63,7 +63,7 @@ struct LogSpendingIntent: AppIntent {
     @MainActor static func recordSalary(said: Money?, store: LedgerStore, isPlus: Bool) -> String {
         let plan = PaydayPlan.make(store.snapshot, said: said)
         if let when = plan.alreadyReceived, said == nil {
-            return "This month's salary is already recorded, on \(when.formatted(.dateTime.day().month(.wide)))."
+            return "This month's salary is already saved, on \(when.formatted(.dateTime.day().month(.wide)))."
         }
         guard plan.amount.isPositive else {
             return "How much was it? Say for example “I got my salary, 20,000”."
@@ -76,7 +76,7 @@ struct LogSpendingIntent: AppIntent {
             let more = plan.budgetFrom != nil || !plan.goals.isEmpty ? " Open Nokael Money to plan the month." : ""
             return done[0] + "." + more
         } catch {
-            return StoreError.from(error).errorDescription ?? "Couldn't record it."
+            return StoreError.from(error).errorDescription ?? "Couldn't save it."
         }
     }
 
@@ -172,7 +172,7 @@ struct AddIncomeIntent: AppIntent {
 struct SafeToSpendIntent: AppIntent {
     /// Money is read out or changed: the phone has to be unlocked first, even when Siri is allowed on the Lock Screen
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
-    static let title: LocalizedStringResource = "Safe to Spend"
+    static let title: LocalizedStringResource = "Safe to spend"
     static let description = IntentDescription("Hear how much you can spend freely until payday.")
 
     @MainActor
@@ -289,7 +289,7 @@ struct NokaelShortcuts: AppShortcutsProvider {
             "What's safe to spend in \(.applicationName)",
             "How much can I spend in \(.applicationName)",
             "Check my budget in \(.applicationName)",
-        ], shortTitle: "Safe to Spend", systemImageName: "checkmark.shield.fill")
+        ], shortTitle: "Safe to spend", systemImageName: "checkmark.shield.fill")
         AppShortcut(intent: AddIncomeIntent(), phrases: [
             "Add income in \(.applicationName)",
             "I got paid in \(.applicationName)",

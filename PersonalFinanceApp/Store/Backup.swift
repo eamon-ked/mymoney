@@ -85,6 +85,8 @@ struct SettingsDTO: Codable {
     var dismissedFindings: [String]?
     var unfinishedLoans: [UUID]?
     var lastStatementImportAt: Date?
+    var captureRulesData: Data?
+    var payBeforeBills: Bool?
 
     init(_ r: SettingsRecord) {
         currency = r.currency; localeIdentifier = r.localeIdentifier; firstWeekday = r.firstWeekday
@@ -95,6 +97,8 @@ struct SettingsDTO: Codable {
         displayName = r.displayName
         statementFindingsData = r.statementFindingsData; dismissedFindings = r.dismissedFindings
         unfinishedLoans = r.unfinishedLoans; lastStatementImportAt = r.lastStatementImportAt
+        captureRulesData = r.captureRulesData
+        payBeforeBills = r.payBeforeBills
     }
 
     func apply(to r: SettingsRecord) {
@@ -106,6 +110,8 @@ struct SettingsDTO: Codable {
         r.displayName = displayName ?? ""
         r.statementFindingsData = statementFindingsData; r.dismissedFindings = dismissedFindings ?? []
         r.unfinishedLoans = unfinishedLoans ?? []; r.lastStatementImportAt = lastStatementImportAt
+        r.captureRulesData = captureRulesData
+        r.payBeforeBills = payBeforeBills ?? false
     }
 }
 
@@ -434,8 +440,8 @@ extension LedgerStore {
             throw BackupError.damaged("opening balances account")
         }
         for e in backup.entries {
-            guard e.lines.allSatisfy({ accounts.contains($0.accountId) }) else { throw BackupError.damaged("unknown account in an entry") }
-            do { try EntryFactory.validate(e.entry) } catch { throw BackupError.damaged("an entry doesn't balance") }
+            guard e.lines.allSatisfy({ accounts.contains($0.accountId) }) else { throw BackupError.damaged("unknown account in an item") }
+            do { try EntryFactory.validate(e.entry) } catch { throw BackupError.damaged("an item doesn't balance") }
         }
         // One currency throughout, the one the ledger keeps: sums of mixed currencies aren't possible
         let currency = backup.settings.currency
@@ -571,5 +577,82 @@ extension LedgerStore {
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd HHmm"
         return f.string(from: date)
+    }
+}
+
+// MARK: - Automatic copies on this iPhone
+
+/// A backup file kept in the app's own Backups folder (Files › Nokael Money › Backups)
+struct LocalCopy: Identifiable, Hashable {
+    let url: URL
+    let date: Date
+    /// Made by itself once a day, rather than before a restore or a delete-all
+    let automatic: Bool
+    var id: URL { url }
+}
+
+extension LedgerStore {
+    static let autoCopyPrefix = "Auto "
+
+    /// The copies in the Backups folder, newest first
+    static func localCopies(in folder: URL? = safetyCopyFolder) -> [LocalCopy] {
+        guard let folder, let files = try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: [.contentModificationDateKey]) else { return [] }
+        return files.filter { $0.pathExtension == "json" }.map { url in
+            let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return LocalCopy(url: url, date: date, automatic: url.lastPathComponent.hasPrefix(autoCopyPrefix))
+        }.sorted { $0.date > $1.date }
+    }
+
+    private func dayStamp(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: date)
+    }
+
+    /// Keeps one copy of each day as it was when the app was first opened that day, or before
+    /// the day's first deletion, so a mistake later that day can be undone. Older copies thin out
+    /// to a week apart. Nothing is written for the in-memory data that tests and the demo use.
+    @discardableResult
+    func saveTodaysCopy(in folder: URL? = nil) -> URL? {
+        guard let folder = folder ?? (isOnDisk ? Self.safetyCopyFolder : nil) else { return nil }
+        let url = folder.appendingPathComponent("\(Self.autoCopyPrefix)\(dayStamp(now())).json")
+        guard !FileManager.default.fileExists(atPath: url.path) else { return nil }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try backupData().write(to: url, options: [.atomic, .completeFileProtection])
+        } catch { return nil }
+        pruneAutoCopies(in: folder)
+        return url
+    }
+
+    private func pruneAutoCopies(in folder: URL) {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
+        f.dateFormat = "yyyy-MM-dd"
+        let autos: [(URL, Date)] = Self.localCopies(in: folder).filter(\.automatic).compactMap { copy in
+            let name = copy.url.deletingPathExtension().lastPathComponent.dropFirst(Self.autoCopyPrefix.count)
+            return f.date(from: String(name)).map { (copy.url, $0) }
+        }
+        let keep = BackupKeep.keep(autos.map(\.1), calendar: calendar)
+        for (url, date) in autos where !keep.contains(date) { try? FileManager.default.removeItem(at: url) }
+    }
+
+    /// Whether the data in this app passes the same checks a backup must pass to be restored;
+    /// nil when it does, or what's wrong in plain words
+    func healthProblem() -> String? {
+        do {
+            _ = try Self.readBackup(try backupData())
+            return nil
+        } catch BackupError.damaged(let detail) {
+            return "Something in your data doesn't add up: \(detail)."
+        } catch {
+            return "Your data couldn't be read in full."
+        }
     }
 }

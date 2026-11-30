@@ -22,7 +22,7 @@ struct StatementColumnsTests {
         #expect(layout.headerIndex == 0)
         // Dates, words, and a balance that moves by each amount: no names needed
         #expect(layout.guess == StatementColumns(date: 0, description: 1, amount: 2, balance: 3))
-        #expect(layout.check == BalanceCheck(rows: 1, addUp: 1))
+        #expect(layout.check.map { [$0.rows, $0.addUp] } == [1, 1])
         #expect(layout.names == ["Booked", "Shop", "Sum", "Left"])
         #expect(layout.sample(1) == "REWE Markt")
         #expect(try StatementImport.read(odd, currency: "EUR", calendar: calendar).count == 2)

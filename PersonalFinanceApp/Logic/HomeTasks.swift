@@ -29,6 +29,8 @@ enum HomeTask: Identifiable {
     /// `balance` is theirs: positive when they owe you, negative when you owe them
     case person(LedgerAccountRecord, balance: Money, due: Date?)
     case stale(LedgerAccountRecord)
+    /// The bank's latest message gave a balance the app doesn't match: something was missed or misread
+    case bankBalance(LedgerAccountRecord, bank: Money, app: Money)
     case backup(neverSaved: Bool)
     /// Pay, a loan or a bill an imported statement showed, to set up with one tap
     case finding(StatementFinding)
@@ -36,6 +38,8 @@ enum HomeTask: Identifiable {
     case finishLoan(LedgerAccountRecord)
     /// The rest of the picture, after setup let the person straight into Home
     case setUp(SetUpStep)
+    /// Free app only: try Plus. Cleared, it comes back a week later.
+    case tryPlus
 
     enum SetUpStep: String {
         case payday, bills
@@ -53,15 +57,54 @@ enum HomeTask: Identifiable {
         case .unplanned: "unplanned"
         case .person(let p, _, _): "person-\(p.id)"
         case .stale(let a): "stale-\(a.id)"
+        case .bankBalance(let a, _, _): "bankBalance-\(a.id)"
         case .backup: "backup"
         case .finding(let f): "finding-\(f.id)"
         case .finishLoan(let l): "finishLoan-\(l.id)"
         case .setUp(let step): "setUp-\(step.rawValue)"
+        case .tryPlus: "tryPlus"
         }
     }
 
-    /// In order: money already late, then today, then what's quick to settle, then housekeeping
+    /// Home's list for someone on the free app ends with trying Plus, once setup is done
+    @MainActor static func all(_ snapshot: FinanceSnapshot, isPlus: Bool) -> [HomeTask] {
+        var tasks = all(snapshot)
+        let cleared = Set(snapshot.settings.dismissedFindings)
+        if !isPlus, snapshot.setupComplete, snapshot.startPlan == nil, !cleared.contains(HomeTask.tryPlus.clearKey(snapshot)) {
+            tasks.append(.tryPlus)
+        }
+        return tasks
+    }
+
+    /// Kept with the turned-down findings when someone clears a task
+    static let clearedPrefix = "cleared-"
+
+    /// What clearing remembers. It changes when the situation does, so a cleared task only
+    /// comes back when there's something new: next month, more entries, a different amount.
+    /// Same-bills and set-up keys are their ids, the marks "Both are real" and "Not for me" always used.
+    @MainActor func clearKey(_ snapshot: FinanceSnapshot) -> String {
+        switch self {
+        case .sameBills, .setUp: id
+        case .overspent, .noBudget, .unplanned: Self.clearedPrefix + id + "-" + snapshot.monthKey
+        case .review(let count): Self.clearedPrefix + "review-\(count)"
+        case .person(_, let balance, _): Self.clearedPrefix + id + "-\(balance.minorUnits)"
+        case .bankBalance(_, let bank, _): Self.clearedPrefix + id + "-\(bank.minorUnits)"
+        case .stale(let a): Self.clearedPrefix + id + "-" + (snapshot.lastConfirmed[a.id].map { "\(Int($0.timeIntervalSince1970))" } ?? "never")
+        case .backup: Self.clearedPrefix + "backup-" + snapshot.monthKey
+        case .tryPlus:
+            // The week it was cleared in, so it's back the week after
+            Self.clearedPrefix + "tryPlus-\(snapshot.calendar.component(.yearForWeekOfYear, from: snapshot.today))-\(snapshot.calendar.component(.weekOfYear, from: snapshot.today))"
+        default: Self.clearedPrefix + id
+        }
+    }
+
+    /// In order: money already late, then today, then what's quick to settle, then housekeeping. Cleared ones stay out.
     @MainActor static func all(_ snapshot: FinanceSnapshot) -> [HomeTask] {
+        let cleared = Set(snapshot.settings.dismissedFindings)
+        return unfiltered(snapshot).filter { !cleared.contains($0.clearKey(snapshot)) }
+    }
+
+    @MainActor private static func unfiltered(_ snapshot: FinanceSnapshot) -> [HomeTask] {
         var tasks: [HomeTask] = []
         let suggestions = snapshot.billSuggestions
         let suggested = Set(suggestions.map(\.occurrence.id))
@@ -99,7 +142,18 @@ enum HomeTask: Identifiable {
 
         tasks += people(snapshot)
 
+        var bankChecked = Set<UUID>()
+        for a in snapshot.accounts {
+            guard let bank = snapshot.bankSays[a.id] else { continue }
+            let mine = snapshot.balance(a.id)
+            if BankBalanceCheck.gap(bank: bank, app: mine) != nil {
+                tasks.append(.bankBalance(a, bank: bank, app: mine))
+                bankChecked.insert(a.id)
+            }
+        }
+
         tasks += snapshot.accounts.filter { a in
+            guard !bankChecked.contains(a.id) else { return false }
             guard a.kind.defaultSpendable || a.spendable else { return false }
             guard let d = snapshot.lastConfirmed[a.id] else { return true }
             return (snapshot.calendar.dateComponents([.day], from: d, to: snapshot.today).day ?? 0) > snapshot.settings.staleAfterDays

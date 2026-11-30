@@ -65,7 +65,7 @@ struct ScreenLogicTests {
         // A new correction to what's already recorded has nothing to record
         var again = fix
         again.key = UUID()
-        #expect(throws: StoreError.invalid("That's already the recorded balance.")) { try store.save(again) }
+        #expect(throws: StoreError.invalid("That's already the balance in the app.")) { try store.save(again) }
     }
 
     @Test func repeatsPaysTheFirstAndIsDueOneStepLater() throws {

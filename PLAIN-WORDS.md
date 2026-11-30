@@ -1,5 +1,19 @@
 # Plain words
 
+## Nokael language rules
+
+**Never sacrifice meaning to get fewer words.** Each line is as short as it can be while still saying exactly
+what the app does, what the person needs to do, and what happens to their money.
+
+**Make no promise the code can't guarantee.** Before a line says "never", "always", "only" or "nothing",
+check the code that makes it true.
+
+**Voice.** The app sounds like a knowledgeable person helping someone with their money, not an accountant.
+
+**Safe to spend, one definition everywhere:** money in your spending accounts, minus bills due before payday
+and money you've set aside. "Set aside" covers savings, the extra amount kept, and categories with
+"stays put aside" on. The ordinary budget is not taken off again.
+
 Nokael Money is for everyone who speaks English, including people who did not study for long.
 Every word on screen should be easy on the first read.
 
@@ -17,16 +31,25 @@ Every word on screen should be easy on the first read.
 
 | Instead of | Say |
 |---|---|
-| Set aside, money set aside | Put money aside (button) · Money put aside (heading or total) |
+| Entry, transaction | Item (or payment / income when it's clearly one direction) |
+| Record payment | Mark as paid (bills only) · Add payment (a card or loan) |
+| Record transfer | Add a transfer |
+| Recorded | Saved |
+| Privacy Mode | Hide amounts · "Amounts hidden." |
+| Archive account, Archived, Restore account | Move to closed accounts, Closed accounts, Reopen account |
+| Net worth | Total after debts |
+| Money put aside (savings goals) | Savings |
+| Unused credit | Isn't money you have (never "borrowed money") |
 | Reserved (bills, goals and extra money together) | Kept back |
 | Release this money | Make this money available |
 | Check against a statement, reconcile | Check the balance |
 | Correct and confirm | Save balance |
-| Starting amount, opening balance | Starting balance: "How much was in this account when you added it" |
+| Starting amount, starting balance | Opening balance: "How much was in this account when you added it" |
 | Commitments, obligations | Bills and payments (not just "bills", when loans are included) |
 | Allocate, give it a job, unassigned | Plan it, not planned yet |
 | Buffer, safety buffer | Extra money kept back |
 | est. | about |
+| OFX, Private Cloud Compute, larger model | Leave out |
 | Outstanding | Still to pay |
 | Spendable | You can spend |
 | Needs you, To check | To do |
@@ -44,7 +67,8 @@ Every screen gets this from `AppModel.money`, so never format an amount on a scr
 Important screens have a Listen button that reads the words out loud. When you add a Help topic or a
 Start here step, read it out loud once: if it sounds odd, rewrite it.
 
-"Safe to spend" stays. It is the app's main idea. Explain it once as "Money you can spend until payday".
+"Safe to spend" stays, with a small "s". It is the app's main idea. Use the one definition above.
+Keep "over budget".
 
 ## Changing words safely
 

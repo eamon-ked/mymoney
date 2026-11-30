@@ -82,6 +82,18 @@ enum DemoData {
                            try? EntryFactory.expense(aed(900), from: current.info, category: cat("Transport"), date: last, memo: "Fuel")]
             entries.compactMap { $0 }.forEach { _ = try? store.post($0) }
         }
+        if CommandLine.arguments.contains("-loanMessage"),
+           let e = try? EntryFactory.income(aed(1500), to: current.info, category: cat("Other income"), date: day(0), memo: "LoanRecovery-EMI") {
+            // A bank saying it "received" a loan payment, saved the wrong way round before the wording was known
+            _ = try? store.postCaptured(e, source: .sms, cardHint: nil, needsReview: true, reviewReason: "Check which account this was.")
+        }
+        if CommandLine.arguments.contains("-savedTwice"),
+           let message = try? EntryFactory.income(aed(2345), to: current.info, category: cat("Other income"), date: day(0), memo: "Other income"),
+           let typed = try? EntryFactory.income(aed(2345), to: current.info, category: cat("Salary"), date: day(0), memo: "Bonus") {
+            // The same pay from a bank message and typed in again
+            _ = try? store.postCaptured(message, source: .sms, cardHint: nil, needsReview: false)
+            _ = try? store.post(typed)
+        }
         if CommandLine.arguments.contains("-owedFriend"), let friend = try? store.lentAccount(named: "Alex") {
             // Someone you owe, for recording a transfer as paying them back
             _ = try? store.borrow(aed(5000), from: friend.id, into: current.id, date: day(-20))

@@ -41,9 +41,11 @@ struct HomeTasksTests {
         case .unplanned: "unplanned"
         case .person: "person"
         case .stale: "stale"
+        case .bankBalance: "bankBalance"
         case .backup: "backup"
         case .finding: "finding"
         case .finishLoan: "finishLoan"
+        case .tryPlus: "tryPlus"
         case .setUp: "setUp"
         }
     }

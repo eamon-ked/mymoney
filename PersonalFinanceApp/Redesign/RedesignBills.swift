@@ -31,7 +31,7 @@ extension Redesign {
                 IconBox(symbol: bill.isIncome ? "arrow.down.left" : bill.debtId != nil ? "creditcard" : "doc.text")
                 VStack(alignment: .leading, spacing: 5) {
                     Text(app.name(of: bill)).rdText(.cardTitle)
-                    Text("\(bill.isIncome ? "Expected" : "Due") \(app.fullDay(bill.due))").rdText(.caption).foregroundStyle(Theme.muted)
+                    Text("\(bill.isIncome ? (bill.status == .paid ? "Arrived" : "Expected") : "Due") \(app.fullDay(bill.due))").rdText(.caption).foregroundStyle(Theme.muted)
                 }
             }
             .padding(.bottom, 24)
@@ -64,10 +64,11 @@ extension Redesign {
             .padding(.top, 24)
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("Payment history").rdText(.detailStrong)
+                // This one date's payment, not the bill's whole history
+                Text("For \(bill.due.formatted(.dateTime.day().month(.abbreviated)))").rdText(.detailStrong)
                 if bill.paidEntryIds.isEmpty {
-                    Redesign.footnote(bill.status == .skipped ? "Skipped. It isn't held back from safe to spend."
-                                      : "No payment linked yet.")
+                    Redesign.footnote(bill.status == .skipped ? (bill.isIncome ? "Skipped. It isn't expected this time." : "Skipped. It isn't held back from safe to spend.")
+                                      : bill.isIncome ? "Not arrived yet." : "Not paid yet.")
                 } else {
                     ForEach(bill.paidEntryIds, id: \.self) { id in
                         if let t = app.transaction(id) {
@@ -94,7 +95,7 @@ extension Redesign {
                                 Image(systemName: "link").foregroundStyle(Theme.primary)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("An existing payment may match").rdText(.detailStrong)
-                                    Text("Link it instead of recording it twice.").rdText(.caption).foregroundStyle(Theme.muted)
+                                    Text("Link it instead of adding it twice.").rdText(.caption).foregroundStyle(Theme.muted)
                                 }
                                 Spacer()
                                 Image(systemName: "chevron.right").font(.caption)
@@ -107,20 +108,22 @@ extension Redesign {
                     }
                     if recording { paymentForm }
                     Button(action: record) {
-                        Label(recording ? "Save payment" : bill.isIncome ? "Record It Arrived" : "Record Payment", systemImage: "checkmark")
+                        Label(recording ? "Save payment" : bill.isIncome ? "It arrived" : "Mark as paid", systemImage: "checkmark")
                     }
                     .buttonStyle(PrimaryButtonStyle())
-                    Button { app.open(.link(bill.id)) } label: { Label("Link Existing Payment", systemImage: "link") }
+                    .accessibilityIdentifier("markBillPaid")
+                    Button { app.open(.link(bill.id)) } label: { Label("Link existing payment", systemImage: "link") }
                         .buttonStyle(QuietButtonStyle())
                     if !bill.isIncome {
-                        Button(action: remind) { Label("Set Reminder", systemImage: "bell") }.buttonStyle(QuietButtonStyle())
+                        Button(action: remind) { Label("Set reminder", systemImage: "bell") }.buttonStyle(QuietButtonStyle())
                     }
                     Button("Skip this one") {
-                        problem = app.attempt("Skipped. It's no longer held back.", closing: false) { try app.store.skip(occurrenceId: bill.id) }
+                        problem = app.attempt(bill.isIncome ? "Skipped. It's no longer expected." : "Skipped. It's no longer held back.", closing: false) { try app.store.skip(occurrenceId: bill.id) }
                     }
                     .rdText(.label).foregroundStyle(Theme.primary).frame(minHeight: 44)
                     Problem(text: problem)
-                    Redesign.footnote("Record payments you've already made.\nThis does not send money from your bank.")
+                    Redesign.footnote(bill.isIncome ? "Tap It arrived only once the money is in.\nThis doesn't move money in your bank."
+                                                    : "Tap Mark as paid only after you've paid.\nNo money is sent.")
                         .multilineTextAlignment(.center).padding(.top, 6)
                 }
             } else if bill.status == .skipped {
@@ -209,7 +212,7 @@ extension Redesign {
                 }
             }
             if matches.isEmpty {
-                EmptyNote(text: "No unlinked payments near this date. Add the payment to Activity first, or record a new payment from the bill.")
+                EmptyNote(text: "No saved payments near this date. Add the payment in Activity first, or mark the bill as paid.")
             }
         }
     }
@@ -271,7 +274,7 @@ extension Redesign {
         var body: some View {
             VStack(alignment: .leading, spacing: 16) {
                 AmountBox(label: "Amount in \(app.currency)", text: $amount, autofocus: editing == nil, identifier: "billAmount")
-                ToggleRow(title: "The amount varies", detail: estimate ? "It's kept aside as an estimate until you record the real amount." : nil, isOn: $estimate)
+                ToggleRow(title: "The amount varies", detail: estimate ? "It's kept aside as an estimate until you add the real amount." : nil, isOn: $estimate)
                 Field(label: income ? "What is it?" : "Bill name") {
                     TextField(income ? "e.g. Salary" : "e.g. Mobile plan", text: $name).accessibilityIdentifier("billName")
                 }

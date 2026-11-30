@@ -143,7 +143,7 @@ extension Redesign {
                         .rdText(.title)
                     Text(merging ? "Add it to your own budget. Choose the month. \(who)'s budget stays here as they shared it."
                          : kept == nil ? "Keep it as \(who)'s budget, add it to yours, or ignore it. Nothing changes until you choose."
-                         : kept?.addedTo.map { "This is \(who)'s budget as they shared it. You added it to your budget for \(monthName($0)). Changes you make to your budget don't change this." }
+                         : kept?.addedTo.map { "This is \(who)'s budget as they shared it, added to your budget for \(monthName($0)). Changes to your budget don't change it." }
                             ?? "This is \(who)'s budget. It doesn't change yours.")
                         .rdText(.detail).foregroundStyle(Theme.muted)
                 }
@@ -160,7 +160,7 @@ extension Redesign {
                 }
                 if merging {
                     if !sameCurrency {
-                        Redesign.explainer("These amounts are in \(link.currency). Your app uses \(app.currency), so the same numbers are saved in \(app.currency). Change any that are wrong in Budget.")
+                        Redesign.explainer("These amounts are in \(link.currency). Your app uses \(app.currency), so the same numbers are saved in \(app.currency) without converting. Fix any that are wrong in Budget.")
                     }
                     Redesign.footnote(footnote)
                     Problem(text: problem)

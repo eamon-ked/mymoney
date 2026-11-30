@@ -37,6 +37,8 @@ final class StatementReview {
     private(set) var maybeRecorded: [Int: UUID] = [:]
     var targets: [Int: Target] = [:]
     var skipped: Set<Int> = []
+    /// Rows the person checked or corrected by hand: theirs to vouch for, whatever the balance says
+    private(set) var fixed: Set<Int> = []
     /// Card statements often list purchases without a minus sign
     var flipSigns = false {
         didSet { if flipSigns != oldValue { parse() } }
@@ -124,7 +126,48 @@ final class StatementReview {
     var unsorted: [StatementRow] { inbox.filter { !skipped.contains($0.id) && targets[$0.id] == nil } }
     /// Rows the bulk "Put them in…" sorts: not moves between the person's own accounts
     var bulkSortable: [StatementRow] { unsorted.filter { !ownTransfers.contains($0.id) && !loanRows.contains($0.id) } }
-    var allSelected: Bool { inbox.allSatisfy { !skipped.contains($0.id) } }
+    var allSelected: Bool { inbox.allSatisfy { !skipped.contains($0.id) || !canTick($0) } }
+
+    /// Rows the running balance doubts, or with a cell the app couldn't read, that the person hasn't checked yet
+    var doubtful: [StatementRow] { inbox.filter { $0.needsALook && !fixed.contains($0.id) } }
+
+    /// A row with an unread date or amount can only be added once the person has put it right
+    func canTick(_ row: StatementRow) -> Bool { row.problem == nil || fixed.contains(row.id) }
+
+    /// Why a row needs a look, in plain words; nil when it doesn't
+    func doubt(about row: StatementRow) -> String? {
+        guard row.needsALook, !fixed.contains(row.id) else { return nil }
+        switch row.problem {
+        case .date: return "The app couldn't read the date. Check it."
+        case .amount: return "The app couldn't read the amount. Check it."
+        case nil: break
+        }
+        switch row.verdict {
+        case .signFlipped: return "This may be money in, not money out (or the other way). Check it."
+        case .duplicate: return "This looks the same as the row before. It may be there twice."
+        case .digitsMisread: return "The amount doesn't match the balance. A number may be misread."
+        case .missingRowBefore: return "The balance moved by more than this. A payment above it may be missing."
+        case .verified, .unverified: return nil
+        }
+    }
+
+    /// The person's own date and amount for a row; the balance checks it again
+    func fix(_ id: Int, date: Date, amount: Money) {
+        guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
+        rows[i].date = store.calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date) ?? date
+        rows[i].amount = amount
+        rows[i].problem = nil
+        rows = StatementImport.recheck(rows, flipSigns: flipSigns).sorted { ($0.date, $0.id) < ($1.date, $1.id) }
+        fixed.insert(id)
+        skipped.remove(id)
+    }
+
+    /// The person looked and agrees with the row as read
+    func confirm(_ id: Int) {
+        guard rows.first(where: { $0.id == id })?.problem == nil else { return }
+        fixed.insert(id)
+        skipped.remove(id)
+    }
 
     /// "3 ready · 1 needs a category · 2 left out"
     var summary: String {
@@ -151,6 +194,17 @@ final class StatementReview {
         if StatementPDF.isPDF(data) {
             fileKind = "pdf"
             Task { await loadPDF(data, named: url.lastPathComponent, password: nil) }
+            return
+        }
+        // Excel, OFX and camt.053: banks' own downloads, turned into the same table as a CSV
+        if let other = StatementImport.otherFormat(data) {
+            fileKind = other.kind
+            load(StatementImport.csvText(other.rows), named: url.lastPathComponent)
+            return
+        }
+        if data.starts(with: [0x50, 0x4B, 0x03, 0x04]) || data.starts(with: [0xD0, 0xCF, 0x11, 0xE0]) {
+            error = "The app can't read this spreadsheet. In Excel or Numbers, save it as CSV or .xlsx and choose it again."
+            failure = "unreadableSpreadsheet"
             return
         }
         guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
@@ -282,7 +336,9 @@ final class StatementReview {
         }
         matched = StatementImport.match(rows, with: recorded, calendar: store.calendar)
         maybeRecorded = StatementImport.possibleMatches(rows, with: recorded, matched: matched, calendar: store.calendar)
-        skipped = Set(maybeRecorded.keys)
+        // Doubtful rows wait for the person: left out until they tick or fix them
+        fixed = []
+        skipped = Set(maybeRecorded.keys).union(rows.filter { $0.needsALook && matched[$0.id] == nil }.map(\.id))
         suggest()
     }
 
@@ -295,7 +351,8 @@ final class StatementReview {
         defer { reading = nil }
         guard let answer = try? await MoneyAI.statementColumns(question, layout: layout, partial: layout.guess ?? StatementColumns()),
               answer.isComplete, fileText == text, columns == nil,
-              (try? StatementImport.read(text, currency: store.currency, columns: answer, calendar: store.calendar)) != nil
+              let read = try? StatementImport.read(text, currency: store.currency, columns: answer, calendar: store.calendar),
+              read.allSatisfy({ $0.problem == nil })
         else { return }
         if let check = StatementImport.balanceCheck(text, currency: store.currency, columns: answer, calendar: store.calendar),
            Double(check.addUp) < Double(check.rows) * 0.8 { return }
@@ -413,7 +470,7 @@ final class StatementReview {
     // MARK: - Choosing
 
     func toggleAll() {
-        skipped = allSelected ? Set(inbox.map(\.id)) : []
+        skipped = allSelected ? Set(inbox.map(\.id)) : Set(inbox.filter { !canTick($0) }.map(\.id))
     }
 
     /// One choice for several rows at once

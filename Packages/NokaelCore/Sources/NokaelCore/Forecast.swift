@@ -55,9 +55,10 @@ public enum CashForecaster {
     ///   - start: what spendable accounts hold today
     ///   - spendableAccountIds: items paid from or into other accounts don't move this balance;
     ///     items without an account are assumed to use spendable money
+    ///   - payFirst: money in arrives before money out on the same day (the person said their pay comes first)
     public static func forecast(start: Money, items: [PlannedItem], occurrences: [Occurrence],
                                 spendableAccountIds: Set<UUID>, today: Date, through end: Date,
-                                calendar: Calendar) -> CashForecast {
+                                payFirst: Bool = false, calendar: Calendar) -> CashForecast {
         let todayStart = calendar.startOfDay(for: today)
         let itemsById = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
 
@@ -72,7 +73,8 @@ public enum CashForecaster {
         }
 
         // Overdue items land today; same-day money out is applied before money in,
-        // so a shortfall on a payday isn't hidden by the salary arriving later that day
+        // so a shortfall on a payday isn't hidden by the salary arriving later that day,
+        // unless the person said their pay comes first
         let byDay = Dictionary(grouping: events) { max(calendar.startOfDay(for: $0.dueDate), todayStart) }
         var balance = start
         var lowest = start
@@ -80,7 +82,8 @@ public enum CashForecaster {
         var firstShortfall: Date? = start.isNegative ? todayStart : nil
         var days: [ForecastDay] = []
         for date in byDay.keys.sorted() {
-            let dayEvents = byDay[date]!.sorted { ($0.amount.isNegative ? 0 : 1, $0.name) < ($1.amount.isNegative ? 0 : 1, $1.name) }
+            let first: (ForecastEvent) -> Int = { $0.amount.isNegative != payFirst ? 0 : 1 }
+            let dayEvents = byDay[date]!.sorted { (first($0), $0.name) < (first($1), $1.name) }
             var low = balance
             for e in dayEvents {
                 balance += e.amount

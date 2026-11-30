@@ -12,7 +12,7 @@ Thanks for testing Nokael Money. Please try these, with your own bank if you can
 • The balance check after import. Do the numbers make sense? Is it clear whether a correction adds money or takes it off?
 • The home screen widget.
 
-Tell us anything that's confusing, especially amounts or account numbers that don't look right. Use Send Beta Feedback (take a screenshot in the app). Screenshots are sent to the developer, so hide amounts first with Privacy Mode if you prefer.
+Tell us anything that's confusing, especially amounts or account numbers that don't look right. Use Send Beta Feedback (take a screenshot in the app). Screenshots are sent to the developer, so turn on Hide amounts first if you prefer.
 ```
 
 ## Before uploading

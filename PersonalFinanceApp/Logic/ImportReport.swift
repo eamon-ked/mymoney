@@ -69,7 +69,8 @@ enum ImportReport {
             var read = "Read as: \(t.method.isEmpty ? "nothing" : t.method)"
             if let share = t.textShare { read += " · text reader \(t.textRows) rows, \(percent(share)) follow the balance" }
             if let share = t.drawnShare { read += " · drawing reader \(t.drawnRows) rows, \(percent(share)) follow the balance" }
-            if t.method == "scanned" { read += " · \(t.scannedTables) tables seen in the picture" }
+            if let share = t.scannedShare { read += " · picture reader \(t.scannedRows) rows, \(percent(share)) follow the balance" }
+            if t.scannedShare != nil || t.method == "scanned" { read += " · \(t.scannedTables) tables seen in the picture" }
             lines.append(read)
             if !t.columns.isEmpty {
                 lines.append("Column names on the page: " + t.columns.map { "\(columnName($0.name)) [\($0.minX)–\($0.maxX)]" }
@@ -89,6 +90,7 @@ enum ImportReport {
             }
         }
         lines.append("Rows read: \(review.rows.count)" + (review.balanceCheck.map { " · \($0.addUp) of \($0.rows) follow the balance" } ?? ""))
+        lines += verdictLines(review.rows)
         if review.flipSigns { lines.append("Purchases shown as positive: on") }
         if let text = review.seenText {
             let table = StatementImport.csvRows(text)
@@ -96,6 +98,9 @@ enum ImportReport {
             let body = Array(table.dropFirst(header + 1))
             var wanted = Array(body.indices.prefix(4))
             if let row = review.failedRow, body.indices.contains(row - 1), !wanted.contains(row - 1) { wanted.append(row - 1) }
+            // The first rows the app couldn't read, as shapes, so the pattern it missed can be seen
+            for row in review.rows.filter({ $0.problem != nil }).map(\.id).sorted().prefix(2)
+            where body.indices.contains(row - 1) && !wanted.contains(row - 1) { wanted.append(row - 1) }
             if !wanted.isEmpty {
                 lines.append("First rows, as shapes (· is empty):")
                 for i in wanted { lines.append("  \(i + 1): " + body[i].map(shape).joined(separator: " | ")) }
@@ -103,6 +108,29 @@ enum ImportReport {
             lines.append("Rows in the table: \(body.count)")
         }
         return lines
+    }
+
+    /// Which rows the running balance doubts and why, and which cells couldn't be read: row numbers and kinds only
+    static func verdictLines(_ rows: [StatementRow]) -> [String] {
+        func list(_ ids: [Int]) -> String {
+            let sorted = ids.sorted()
+            return sorted.prefix(12).map(String.init).joined(separator: ", ") + (sorted.count > 12 ? " +\(sorted.count - 12)" : "")
+        }
+        var out: [String] = []
+        let doubts: [(RowVerdict, String)] = [(.signFlipped, "sign the other way"), (.duplicate, "same as the row before"),
+                                              (.digitsMisread, "a digit or two off"), (.missingRowBefore, "a row missing before")]
+        let found = doubts.compactMap { kind, name -> String? in
+            let ids = rows.filter { $0.verdict == kind }.map(\.id)
+            return ids.isEmpty ? nil : "\(name): rows \(list(ids))"
+        }
+        if !found.isEmpty { out.append("Balance doubts: " + found.joined(separator: " · ")) }
+        let dates = rows.filter { if case .date = $0.problem { true } else { false } }.map(\.id)
+        let amounts = rows.filter { if case .amount = $0.problem { true } else { false } }.map(\.id)
+        if !dates.isEmpty || !amounts.isEmpty {
+            out.append("Unreadable: " + [dates.isEmpty ? nil : "dates in rows \(list(dates))",
+                                         amounts.isEmpty ? nil : "amounts in rows \(list(amounts))"].compactMap { $0 }.joined(separator: " · "))
+        }
+        return out
     }
 
     /// A column's name only when it's one banks use; anything else could be about the person

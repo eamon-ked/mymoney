@@ -35,7 +35,7 @@ extension Redesign {
                         IconBox(symbol: Redesign.kindSymbol(account.kind), small: true)
                         VStack(alignment: .leading, spacing: 5) {
                             Text(app.accountLabel(account.id)).rdText(.detailStrong)
-                            Text(app.reference(of: account) + (account.archived ? " · Archived" : "")).rdText(.caption).tracking(1).foregroundStyle(Theme.muted)
+                            Text(app.reference(of: account) + (account.archived ? " · Closed" : "")).rdText(.caption).tracking(1).foregroundStyle(Theme.muted)
                         }
                     }
                     if app.owedNotSet(account.id) {
@@ -59,10 +59,10 @@ extension Redesign {
                         .frame(minHeight: 44)
                         .accessibilityIdentifier("fixBalance")
                     }
-                    if !account.isLiability && account.kind != .lent && record?.spendable == true {
+                    // The balance is shown once, above. Safe to spend only when it says something different
+                    if !account.isLiability && account.kind != .lent && record?.spendable == true && app.safe < account.balance {
                         HStack(alignment: .top) {
-                            figure(app.money(account.balance), "Total balance")
-                            figure(app.money(min(app.safe, account.balance)), "Safe to spend")
+                            figure(app.money(max(0, app.safe)), "Safe to spend")
                         }
                         .padding(.top, 24)
                     }
@@ -89,6 +89,7 @@ extension Redesign {
                         Menu { moreMenu(record) } label: { actionLabel("More", "ellipsis") }
                             .frame(maxWidth: .infinity)
                             .accessibilityLabel("More")
+                            .accessibilityIdentifier("accountMore")
                     }
                     .padding(.top, 16)
                 }
@@ -124,8 +125,9 @@ extension Redesign {
                     details(record)
                 }
             }
-            .confirmationDialog("Archive \(app.accountLabel(account.id))?", isPresented: $confirmArchive, titleVisibility: .visible) {
-                Button("Archive account", role: .destructive) { setArchived(true) }
+            .confirmationDialog("Move \(app.accountLabel(account.id)) to closed accounts?", isPresented: $confirmArchive, titleVisibility: .visible) {
+                Button("Move to closed accounts", role: .destructive) { setArchived(true) }
+                    .accessibilityIdentifier("confirmCloseAccount")
             } message: { Text(archiveWarning) }
         }
 
@@ -138,21 +140,21 @@ extension Redesign {
 
         private func checkedLine(_ r: LedgerAccountRecord) -> String {
             if let d = r.lastReconciledAt { return "Checked against a statement \(d.formatted(.relative(presentation: .named)))" }
-            if let d = app.snapshot.lastConfirmed[r.id] { return "Last entry \(d.formatted(.relative(presentation: .named)))" }
-            return "No entries yet"
+            if let d = app.snapshot.lastConfirmed[r.id] { return "Last activity \(d.formatted(.relative(presentation: .named)))" }
+            return "No activity yet"
         }
 
         @ViewBuilder private var transactions: some View {
             let running = app.snapshot.ledger.runningBalance(of: account.id).reversed()
             let after = Dictionary(running.map { ($0.entry.id, $0.balance) }, uniquingKeysWith: { a, _ in a })
             let items = app.transactions(touching: account.id)
-            if items.isEmpty { EmptyNote(text: "No transactions in this account yet.") }
+            if items.isEmpty { EmptyNote(text: "Nothing in this account yet.") }
             VStack(spacing: 0) {
                 ForEach(Array(items.prefix(150).enumerated()), id: \.element.id) { i, t in
                     VStack(alignment: .trailing, spacing: 0) {
                         TransactionRow(t: t)
                         if let balance = after[t.id] {
-                            Text(private: "Balance after \(app.money(account.isLiability ? balance.negated : balance))")
+                            Text(private: afterLine(balance))
                                 .rdText(.caption).foregroundStyle(Theme.muted).padding(.bottom, 10).padding(.trailing, 4)
                         }
                     }
@@ -186,7 +188,7 @@ extension Redesign {
                     DetailRow(label: "Currency", value: r.currency)
                 }
                 if r.kind == .lent { PayBackBy(person: r) }
-                ToggleRow(title: "Counts in net worth", isOn: setting(r, \.includeInNetWorth))
+                ToggleRow(title: "Include in total", isOn: setting(r, \.includeInNetWorth))
                 if r.kind.isAsset && r.kind != .lent {
                     ToggleRow(title: "Money I can spend", detail: "Counts towards safe to spend.", isOn: setting(r, \.spendable))
                 }
@@ -228,18 +230,27 @@ extension Redesign {
         /// Says what leaves the totals, so money doesn't seem to disappear
         private var archiveWarning: String {
             let left = app.snapshot.balance(account.id)
-            let history = "Its history stays, and you can restore it from Accounts."
-            guard !left.isZero else { return "It leaves your lists and totals. " + history }
+            let inAppOnly = "This only changes the account in Nokael Money. No money moves and nothing is closed outside the app. You can reopen it later."
+            guard !left.isZero else { return "It leaves your lists and totals, and its history stays. " + inAppOnly }
             let amount = app.money(left.magnitude)
-            return (account.isLiability
-                ? "\(amount) is still owed on it. Archiving takes that out of your net worth, as if it weren't owed. "
-                : "It still holds \(amount). Archiving takes that out of your net worth and safe to spend. ")
-                + "Move or settle it first if it's still yours. " + history
+            return account.isLiability
+                ? "\(amount) is still owed. Moving this account to Closed accounts removes that debt from your total, which can make your finances look better than they are. " + inAppOnly
+                : "It still has \(amount) in it. Moving this account to Closed accounts removes that amount from your total and Safe to spend. " + inAppOnly
+        }
+
+        /// What's left after each entry, in the words the page's header uses: a person's page says who
+        /// owes whom, never a minus sign
+        private func afterLine(_ balance: Money) -> String {
+            guard account.kind == .lent else {
+                return "Balance after \(app.money(account.isLiability ? balance.negated : balance))"
+            }
+            if balance.isZero { return "Then nothing owed" }
+            return balance.isNegative ? "Then you owe \(app.money(balance.magnitude))" : "Then owes you \(app.money(balance))"
         }
 
         private func setArchived(_ archived: Bool) {
             guard let r = app.record(account.id) else { return }
-            app.attempt(archived ? "Account archived." : "Account restored.") { try app.store.updateAccount(r) { $0.archived = archived } }
+            app.attempt(archived ? "Moved to closed accounts." : "Account reopened.") { try app.store.updateAccount(r) { $0.archived = archived } }
                 .map { app.toast = Toast(message: $0, isError: true) }
         }
 
@@ -251,13 +262,15 @@ extension Redesign {
             }
             Button("Change type") { app.open(.accountType(account.id)) }
             if app.store.openingEntry(for: account.id) != nil {
-                Button("Fix starting balance") { app.open(.startingAmount(account.id)) }
+                Button("Fix opening balance") { app.open(.startingAmount(account.id)) }
             }
             Button("Rename and settings") { section = "Details" }
             if account.archived {
-                Button("Restore account") { setArchived(false) }
+                Button("Reopen account") { setArchived(false) }
+                    .accessibilityIdentifier("reopenAccount")
             } else {
-                Button("Archive account", role: .destructive) { confirmArchive = true }
+                Button("Move to closed accounts", role: .destructive) { confirmArchive = true }
+                    .accessibilityIdentifier("closeAccount")
             }
         }
 
@@ -313,13 +326,13 @@ extension Redesign {
                     }
                 } else {
                     Button { app.open(.debtTerms(debt.id)) } label: {
-                        Redesign.explainer("Add the interest rate and monthly payment to see when it's paid off, and to have the payment kept aside each month.")
+                        Redesign.explainer("Add the interest rate and monthly payment to see when it's paid off and have the payment set aside each month.")
                     }
                     .buttonStyle(.plain)
                 }
                 Redesign.footnote(debt.kind == .creditCard
-                    ? "Credit you could still use is borrowed money, not cash you have. It isn't counted in Safe to spend."
-                    : "This is money you owe, not cash you have. Payments not made yet are already counted in your bills and payments.")
+                    ? "Unused credit isn't money you have, so it isn't in Safe to spend."
+                    : "This is money you owe. Payments due are already in your bills.")
                     .padding(.top, 16).padding(.horizontal, 4)
             }
         }
@@ -333,7 +346,7 @@ extension Redesign {
                 DetailRow(label: "Interest you will still pay", value: app.money(interest))
                 DetailRow(label: "Last payment", value: app.money(final))
             case .never(let interest):
-                Redesign.footnote("Your payment is too small. Each month \(app.money(interest)) of interest is added, and your payment does not cover it. So the loan never gets smaller. Pay more each month.")
+                Redesign.footnote("Your payment is smaller than the interest (\(app.money(interest)) a month). The loan never gets smaller. Pay more each month.")
                     .padding(.vertical, 14)
             case .beyondHorizon:
                 Redesign.footnote("At this payment it takes more than 50 years to pay off. Pay more each month.").padding(.vertical, 14)
@@ -377,6 +390,7 @@ extension Redesign {
                 Button { app.open(.paywall(.payoffPlanner)) } label: {
                     HStack { Text("See how to finish sooner"); PlusTag(); Spacer(); Image(systemName: "chevron.right") }
                         .rdText(.detail).foregroundStyle(Theme.primary).frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 8)
@@ -537,9 +551,9 @@ extension Redesign {
             switch kind {
             case .loan: "Not the original loan: what's left to pay. A loan is money you owe, never counted as cash. With a payment day, the payment joins your bills and is kept aside in safe to spend."
             case .creditCard: "The balance from your banking app or statement. Card spending counts as spending; paying the card is a transfer, not new spending."
-            case .lent where startsWithLoan: "What you owe a friend or family member. It counts in your net worth, not in safe to spend."
-            case .lent: "A friend or family member: what they owe you, or what you owe them. It counts in your net worth, not in safe to spend."
-            case .savings, .investment, .otherAsset: "Counts in your net worth. Savings aren't safe to spend unless you choose that on the account."
+            case .lent where startsWithLoan: "What you owe a friend or family member. It counts in your total after debts, not in Safe to spend."
+            case .lent: "A friend or family member: what they owe you, or what you owe them. It counts in your total after debts, not in Safe to spend."
+            case .savings, .investment, .otherAsset: "Counts in your total after debts. Savings aren't in Safe to spend unless you choose that on the account."
             default: "This balance is added to your total cash and safe to spend."
             }
         }
@@ -605,9 +619,9 @@ extension Redesign {
             }
             if !typed.isEmpty, let other = app.store.accountNumberClashes(typed, for: accountId).first {
                 let ending = String((AccountNumber.normalized(typed) ?? typed).suffix(AccountNumber.minimumDigits))
-                return "Your other account \(app.accountLabel(other.id)) also ends in \(ending). Add more digits, as many as your bank's messages show, so the app can tell them apart."
+                return "\(app.accountLabel(other.id)) also ends in \(ending). Add more digits so the app can tell them apart."
             }
-            return "As many digits as your bank's messages show. Helps match messages and statements to this account. Stays on this phone."
+            return "Enter the last digits shown in your bank messages. They stay on this phone."
         }
     }
 
@@ -710,16 +724,16 @@ extension Redesign {
                     }
                 }
                 Redesign.footnote(debt.debtRateBps == nil && !fromStatement
-                    ? "No interest rate is set, so the whole payment lowers what you owe. Add the rate under Terms, or use your statement's amounts."
-                    : "The estimate is one month of interest at the rate you gave. Your lender's figure can differ a little; use your statement's amounts to match it exactly.")
+                    ? "Without an interest rate, the app counts the full payment against what you owe. Add the rate under Terms, or use your statement's amounts."
+                    : "This is about one month of interest at the rate you gave. Your lender's figure may differ a little. Use your statement's amounts to match it exactly.")
                 if let bill = suggestedBill {
                     ToggleRow(title: "Counts as the \(bill.dueDate.formatted(.dateTime.month(.wide))) payment",
                               detail: "\(app.money(bill.remaining)) was due \(app.day(bill.dueDate)). Turn on if this payment is it, so it isn't held back again.",
                               isOn: $countsAsBill)
                 }
-                Redesign.footnote("This lowers both your cash and what you owe. It's not new spending, apart from any interest and fees. No bank payment is sent.")
+                Redesign.footnote("This lowers your balance in the app and what you owe. Only interest and fees count as new spending. No bank payment is sent.")
                 Problem(text: problem)
-                Button(editing == nil && replacing == nil ? "Record payment" : "Save", action: record)
+                Button(editing == nil && replacing == nil ? "Add payment" : "Save", action: record)
                     .buttonStyle(PrimaryButtonStyle())
                     .accessibilityIdentifier("recordDebtPayment")
                 if let occurrence {
@@ -743,7 +757,9 @@ extension Redesign {
                 feesText = MoneyFormat.editable(parts.fees, emptyWhenZero: true)
                 return
             }
-            if let replacing, let paid = replacing.entry.lines.first(where: { $0.amount.isNegative && app.record($0.accountId)?.kind.isAsset == true }) {
+            // The account it left; money in saved by mistake (a bank saying it "received" the payment) left it too
+            if let replacing, let paid = replacing.entry.lines.first(where: { $0.amount.isNegative && app.record($0.accountId)?.kind.isAsset == true })
+                ?? replacing.entry.lines.first(where: { app.record($0.accountId).map { $0.kind.isAsset && $0.kind != .lent } ?? false }) {
                 amount = MoneyFormat.editable(paid.amount.magnitude)
                 fundingId = paid.accountId
                 date = replacing.date
@@ -771,12 +787,13 @@ extension Redesign {
                     try app.store.editDebtPayment(editing.id, from: fundingId, amount: money, interest: split.interest, fees: split.fees, date: date)
                 }
             } else if let replacing {
-                problem = app.attempt("Recorded as a payment to \(app.accountLabel(debt.id)).") {
-                    try app.store.recordAsDebtPayment(replacing.id, debt: debt.id, from: fundingId, amount: money,
-                                                      interest: split.interest, fees: split.fees, date: date)
+                problem = app.attempt(undo: { [store = app.store] in if let id { try store.undoChange(id) } },
+                                      saying: { "Saved as a payment to \(app.accountLabel(debt.id)). \(app.accountLabel(fundingId)) is now \(app.money(app.snapshot.balance(fundingId)))." }) {
+                    id = try app.store.change(replacing.id, to: .debtPayment(debt: debt.id, from: fundingId, amount: money,
+                                                                             interest: split.interest, fees: split.fees, date: date))
                 }
             } else {
-                problem = app.attempt("Payment recorded. Your cash and what you owe are updated.",
+                problem = app.attempt("Payment saved. Your cash and what you owe are updated.",
                                       undo: { [store = app.store] in if let id { try store.void(id) } }) {
                     id = try app.store.payDebt(debt.id, from: fundingId, amount: money, interest: split.interest, fees: split.fees,
                                                date: date, key: key, occurrenceId: occurrenceId ?? (countsAsBill ? suggestedBill?.id : nil))
@@ -879,7 +896,7 @@ extension Redesign {
                 Field(label: "Statement date") { DatePicker("", selection: $date, in: ...Date(), displayedComponents: .date).labelsHidden() }
                 if let check {
                     DetailCard {
-                        DetailRow(label: "Recorded here", value: app.money(liability ? check.calculated.negated : check.calculated))
+                        DetailRow(label: "Saved here", value: app.money(liability ? check.calculated.negated : check.calculated))
                         DetailRow(label: "On the statement", value: app.money(liability ? check.statement.negated : check.statement))
                         DetailRow(label: "Difference", value: app.money(check.difference.magnitude))
                     }
@@ -923,11 +940,11 @@ extension Redesign {
                     .accessibilityIdentifier("accountTypePicker")
                 Redesign.footnote(footer)
                 if count > 0 {
-                    Field(label: count == 1 ? "1 entry is recorded here. Move it to" : "\(count) entries are recorded here. Move them to") {
+                    Field(label: String(localized: "\(count) items are saved here. Move them to")) {
                         Choice(value: $moveTo, options: [nil] + others.map { Optional($0.id) }) { $0 == nil ? "Keep them here" : app.accountLabel($0) }
                     }
                     .accessibilityIdentifier("moveEntriesTo")
-                    Redesign.footnote("If you imported a statement or added spending here that really came from another account, move it there. Payments between the two accounts stay where they are.")
+                    Redesign.footnote("Spending that came from another account? Move it there. Transfers between the two accounts stay where they are.")
                 }
                 Problem(text: problem)
                 Button("Save") {
@@ -945,10 +962,10 @@ extension Redesign {
         private var footer: String {
             guard kind != account.kind else { return "Choose what this account really is." }
             if kind.isLiability && !account.kind.isLiability {
-                return "What it was added with becomes what you owe, and it stops counting as money you can spend. Add the monthly payment on its page afterwards."
+                return "This becomes what you owe, and stops counting as money to spend. Add the monthly payment on its page afterwards."
             }
             if account.kind.isLiability && !kind.isLiability { return "What you owed becomes money you have. Its monthly payment is removed from your bills." }
-            if kind == .lent { return "What's here becomes what they owe you. It stays in your net worth but stops counting as money you can spend." }
+            if kind == .lent { return "This becomes what they owe you. It stays in your total after debts, but no longer counts as money you can spend." }
             return "Balances stay as they are."
         }
     }
@@ -959,24 +976,38 @@ extension Redesign {
         @State private var amount = ""
         @State private var problem: String?
         @State private var askBelowZero = false
+        /// A person's account can start either way round: what they owe you, or what you owe them
+        @State private var iOwe = false
 
         var body: some View {
             let liability = account.kind.isLiability
+            let person = account.kind == .lent
             let opening = app.store.openingEntry(for: account.id)?.entry.amount(on: account.id) ?? .zero(app.currency)
-            let entered = app.parse(amount).map { liability ? $0.negated : $0 }
+            let entered = app.parse(amount).map { liability || (person && iOwe) ? $0.negated : $0 }
             VStack(alignment: .leading, spacing: 16) {
-                Text("How much \(app.accountLabel(account.id)) \(liability ? "owed" : "had") when you added it. Change it if it was typed wrong. Everything after stays the same.")
+                Text(person ? "What you and \(app.accountLabel(account.id)) owed each other when you added them. Fix it if it's wrong."
+                     : "How much \(app.accountLabel(account.id)) \(liability ? "owed" : "had") when you added it. Change it if it was typed wrong. Everything after stays the same.")
                     .rdText(.body).foregroundStyle(Theme.muted)
-                AmountBox(label: "Starting balance in \(app.currency)", text: $amount, identifier: "startingAmount")
+                if person {
+                    Pills(options: ["They owe me", "I owe them"], selection: Binding(get: { iOwe ? "I owe them" : "They owe me" },
+                                                                                   set: { iOwe = $0 == "I owe them" }))
+                }
+                AmountBox(label: person ? (iOwe ? "You owe them, in \(app.currency)" : "They owe you, in \(app.currency)")
+                          : "Opening balance in \(app.currency)", text: $amount, identifier: "startingAmount")
                 if let entered {
                     let now = app.snapshot.balance(account.id) - opening + entered
-                    DetailCard { DetailRow(label: liability ? "You'll owe now" : "Balance now", value: app.money(liability ? now.negated : now)) }
+                    if person {
+                        DetailCard { DetailRow(label: now.isNegative ? "You'll owe them now" : "They'll owe you now", value: app.money(now.magnitude)) }
+                    } else {
+                        DetailCard { DetailRow(label: liability ? "You'll owe now" : "Balance now", value: app.money(liability ? now.negated : now)) }
+                    }
                 }
                 Problem(text: problem)
                 Button("Save") {
                     guard let entered else { problem = "Enter the amount."; return }
                     let now = app.snapshot.balance(account.id) - opening + entered
-                    if !liability && now.isNegative { askBelowZero = true; return }
+                    // Owing a person is a normal state, not a balance below zero
+                    if !liability && !person && now.isNegative { askBelowZero = true; return }
                     save(entered)
                 }
                 .buttonStyle(PrimaryButtonStyle())
@@ -993,11 +1024,12 @@ extension Redesign {
             .onAppear {
                 let opening = app.store.openingEntry(for: account.id)?.entry.amount(on: account.id) ?? .zero(app.currency)
                 amount = MoneyFormat.editable(opening.magnitude, emptyWhenZero: true)
+                iOwe = account.kind == .lent && opening.isNegative
             }
         }
 
         private func save(_ entered: Money) {
-            problem = app.attempt("Starting balance fixed.") { try app.store.correctOpeningBalance(account.id, to: entered) }
+            problem = app.attempt("Opening balance fixed.") { try app.store.correctOpeningBalance(account.id, to: entered) }
         }
     }
 
@@ -1019,7 +1051,7 @@ extension Redesign {
                 Text("How much do you still have to pay back?").rdText(.section)
                     .fixedSize(horizontal: false, vertical: true)
                 AmountBox(label: "Still to pay back, in \(app.currency)", text: $owed, identifier: "loanOwed")
-                Text("This is not your bank balance. Look for \u{201C}left to pay\u{201D} on your loan statement or bank app.")
+                Text("Not your bank balance. Look for \u{201C}left to pay\u{201D} on your loan statement or bank app.")
                     .rdText(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 Field(label: "Interest rate, % a year (optional)") {
                     TextField("e.g. 4.5", text: $rate).keyboardType(.decimalPad)
@@ -1031,7 +1063,7 @@ extension Redesign {
                         if let item { DetailRow(label: "Paid from", value: app.accountLabel(item.accountId)) }
                     }
                 }
-                Text("Payments already recorded stay as they are.")
+                Text("Payments already saved stay as they are.")
                     .rdText(.caption).foregroundStyle(Theme.muted).lineSpacing(3)
                 Problem(text: problem)
                 Button("Save", action: save)

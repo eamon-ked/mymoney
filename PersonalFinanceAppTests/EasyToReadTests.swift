@@ -86,6 +86,18 @@ struct EasyToReadTests {
         // No payday yet: a date, never "payday"
         #expect(app.shortByLabel.hasPrefix("by "))
     }
+    @Test("A picked date must be after today: one that ends today would leave out the bills due soon")
+    func aPickedDateIsAfterToday() throws {
+        let app = try model("USD", "en_US")
+        let s = app.snapshot
+        // Ending today counts as no choice, so the usual period is used
+        #expect(SafePeriod.date.end(in: s, picked: s.today) == nil)
+        let tomorrow = try #require(s.calendar.date(byAdding: .day, value: 1, to: s.today))
+        #expect(SafePeriod.date.end(in: s, picked: tomorrow) == s.endOfDay(tomorrow))
+        // Choosing "A date" starts after today
+        #expect(SafePeriod.defaultDate(in: s) > s.endOfDay(s.today))
+    }
+
     @Test("A statement that can't be read says why in plain words, and Help finds what to do")
     func statementTrouble() throws {
         try store.updateSettings { $0.currency = "AED"; $0.localeIdentifier = "en_AE" }

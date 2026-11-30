@@ -32,7 +32,7 @@ extension Redesign {
                     finished(done)
                 } else if let plan {
                     if let when = plan.alreadyReceived, app.paydaySaid == nil {
-                        Label("This month's salary was recorded on \(when.formatted(.dateTime.day().month(.wide))).", systemImage: "checkmark.circle")
+                        Label("This month's salary was saved on \(when.formatted(.dateTime.day().month(.wide))).", systemImage: "checkmark.circle")
                             .rdText(.body).foregroundStyle(Theme.primary)
                         Button("Add other income") { app.open(.entry(.income)) }.buttonStyle(QuietButtonStyle())
                     } else {
@@ -141,7 +141,7 @@ extension Redesign {
                 } else if let usedFree {
                     VStack(alignment: .leading, spacing: 16) {
                         Text("One free import per account").rdText(.heading)
-                        Text(private: "A statement is already imported into \(app.accountLabel(usedFree)). To keep it up to date, add new spending as it happens, or import as often as you like with Nokael Plus.")
+                        Text(private: "You already imported a statement for \(app.accountLabel(usedFree)). Add new spending as it happens, or import as often as you like with Nokael Plus.")
                             .rdText(.body).foregroundStyle(Theme.muted)
                         Button("See Nokael Plus") { app.open(.paywall(.statementImport)) }.buttonStyle(PrimaryButtonStyle())
                         if accountId == nil {
@@ -167,7 +167,7 @@ extension Redesign {
         /// The first import into each account is free, so a new account can start with its history
         private func start(_ id: UUID?) {
             guard let id else { return }
-            if !app.isPlus && app.store.hasImportedStatement(into: id) {
+            if !app.isPlus && app.store.hasImportedStatement(into: id) && app.freeImportFor != id {
                 usedFree = id
                 return
             }
@@ -182,10 +182,10 @@ extension Redesign {
         let reason: String
         var tips: [String] = Self.tips
         var onReport: (() -> Void)?
-        static let backupTips = ["To bring back a backup, go to More, then Backup & your data, then Restore from a backup.",
+        static let backupTips = ["To bring back a backup: More, then Backup & your data, then Restore from a backup.",
                                  "To add payments from your bank, choose the CSV or PDF statement from your bank."]
         static let tips = ["Download the statement again from your bank's app or website.",
-                           "If your bank offers a CSV file, try that. It is the easiest to read.",
+                           "If your bank offers Excel or CSV, try that. It's easier to read.",
                            "Choose a statement for this account only, one month at a time."]
 
         var body: some View {
@@ -240,7 +240,7 @@ extension Redesign {
                     VStack(alignment: .leading, spacing: 16) {
                         Text("Send us a report").rdText(.heading)
                         Text("This helps us fix the app so it can read your bank's statements.").rdText(.body)
-                        Label("The report has no names, no account numbers, no amounts and no payments. It only says how the file is laid out and where the app got stuck.",
+                        Label("The report has no names, numbers or amounts. Only how the file is laid out.",
                               systemImage: "lock").rdText(.detail).foregroundStyle(Theme.muted)
                         Field(label: "Your bank's name (if you want)") {
                             TextField("For example, Emirates NBD", text: $bank).textInputAutocapitalization(.words)
@@ -276,7 +276,80 @@ extension Redesign {
         }
     }
 
+    /// One doubtful statement row: its date and amount as read, for the person to correct, accept or leave out
+    struct CheckRowSheet: View {
+        let review: StatementReview
+        let row: StatementRow
+        @Environment(\.dismiss) private var dismiss
+        @Environment(AppModel.self) private var app
+        @State private var date = Date()
+        @State private var amount = ""
+        @State private var moneyIn = false
+        @State private var problem: String?
+
+        var body: some View {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Check this payment").rdText(.heading)
+                        if let doubt = review.doubt(about: row) { Text(doubt).rdText(.body).foregroundStyle(Theme.muted) }
+                        Text(private: app.hidesDetails ? "Item" : row.description.isEmpty ? "No description" : row.description)
+                            .rdText(.cardTitle)
+                        Redesign.footnote("Look at this row on your statement and put in what it says.")
+                        Field(label: "Date") {
+                            DatePicker("Date", selection: $date, displayedComponents: .date).labelsHidden()
+                                .accessibilityIdentifier("checkRowDate")
+                        }
+                        Picker("Which way", selection: $moneyIn) {
+                            Text("Money out").tag(false)
+                            Text("Money in").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        Field(label: "Amount") {
+                            TextField("0.00", text: $amount).keyboardType(.decimalPad)
+                                .accessibilityIdentifier("checkRowAmount")
+                        }
+                        Problem(text: problem)
+                        Button("Save") {
+                            guard let value = app.parse(amount), !value.isZero else { problem = "Enter the amount."; return }
+                            review.fix(row.id, date: date, amount: moneyIn ? value.magnitude : -value.magnitude)
+                            dismiss()
+                        }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .accessibilityIdentifier("checkRowSave")
+                        if row.problem == nil {
+                            Button("It's right as it is") {
+                                review.confirm(row.id)
+                                dismiss()
+                            }
+                            .buttonStyle(QuietButtonStyle())
+                            .accessibilityIdentifier("checkRowConfirm")
+                        }
+                        Button("Leave it out") {
+                            review.skipped.insert(row.id)
+                            dismiss()
+                        }
+                        .buttonStyle(QuietButtonStyle())
+                    }
+                    .padding(20)
+                }
+                .background(Theme.background)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            }
+            .onAppear {
+                date = row.date
+                moneyIn = !row.amount.isNegative && !row.amount.isZero
+                amount = row.amount.isZero ? "" : MoneyFormat.editable(row.amount.magnitude)
+            }
+        }
+    }
+
     private struct ImportReview: View {
+        /// CSV, PDF, text, Excel, OFX/QFX and camt.053 (XML)
+        static let statementTypes: [UTType] = [.commaSeparatedText, .pdf, .plainText, .text, .xml, .spreadsheet]
+            + ["org.openxmlformats.spreadsheetml.sheet", "com.microsoft.excel.xls"].compactMap { UTType($0) }
+            + ["ofx", "qfx", "camt"].compactMap { UTType(filenameExtension: $0) }
+
         @Bindable var review: StatementReview
         @Environment(AppModel.self) private var app
         @State private var choosingFile = false
@@ -288,13 +361,15 @@ extension Redesign {
         @State private var deleting: UUID?
         /// Entries deleted on this screen, so each can be brought back
         @State private var deleted: [(id: UUID, line: String)] = []
+        /// A doubtful row the person is checking
+        @State private var checking: StatementRow?
 
         var body: some View {
             VStack(alignment: .leading, spacing: 16) {
                 if let added = review.added {
                     VStack(spacing: 12) {
                         Image(systemName: "checkmark.circle").font(.system(size: 34, weight: .light)).foregroundStyle(Theme.primary)
-                        Text(added == 0 ? "Nothing new to add" : "Added \(added) \(added == 1 ? "entry" : "entries")").rdText(.heading)
+                        Text(added == 0 ? "Nothing new to add" : "Added \(added) \(added == 1 ? "item" : "items")").rdText(.heading)
                         if review.closingCheck == nil {
                             Text("Check the balance against your statement to be sure everything's in.")
                                 .rdText(.body).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
@@ -334,7 +409,8 @@ extension Redesign {
             }
             #endif
             .sheet(isPresented: $reporting) { ImportReportSheet(review: review) }
-            .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.commaSeparatedText, .pdf, .plainText, .text]) { result in
+            .sheet(item: $checking) { row in CheckRowSheet(review: review, row: row) }
+            .fileImporter(isPresented: $choosingFile, allowedContentTypes: Self.statementTypes) { result in
                 switch result {
                 case .success(let url): review.load(url)
                 case .failure: review.error = "Couldn't open that file."
@@ -345,9 +421,9 @@ extension Redesign {
         @ViewBuilder private var intro: some View {
             IconBox(symbol: "doc.text.magnifyingglass")
             Text("Bring in \(app.hidesAccountNames ? "this account" : review.account?.name ?? "this account")'s statement").rdText(.heading)
-            Text("Download a statement from your bank's app or website, as a CSV or PDF file. Then choose it here. Payments you already added are not added twice.")
+            Text("Download a statement from your bank as CSV or PDF, then choose it here. Payments you already saved are matched, so they aren't added again.")
                 .rdText(.body).foregroundStyle(Theme.muted)
-            Label("Read on this device. Your statement is never uploaded, and the app never signs in to your bank.", systemImage: "lock")
+            Label("Read on this phone. Never uploaded. The app never signs in to your bank.", systemImage: "lock")
                 .rdText(.detail).foregroundStyle(Theme.muted)
                 .accessibilityIdentifier("statementStaysHere")
             if let reading = review.reading {
@@ -362,7 +438,7 @@ extension Redesign {
                         .onSubmit(unlock)
                         .accessibilityIdentifier("statementPassword")
                 }
-                Redesign.footnote("Enter the file's own password, the one your bank gave for opening statements. It's used once to open the file on this device and isn't saved. This is never your bank login.")
+                Redesign.footnote("The password your bank gave for this file. Used once, never saved. Not your bank login.")
                 Problem(text: review.error)
                 Button("Open", action: unlock).buttonStyle(PrimaryButtonStyle()).disabled(password.isEmpty)
                 Button("Choose another file") { choosingFile = true }.rdText(.label).foregroundStyle(Theme.primary)
@@ -376,7 +452,7 @@ extension Redesign {
                 Button(review.error == nil ? "Choose file" : "Choose another file") { choosingFile = true }
                     .buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("chooseStatement")
             }
-            Redesign.explainer("The app finds the date, details and amount by itself, in any language. If it gets them wrong, you can choose them.")
+            Redesign.explainer("The app finds the date, details and amount columns. Check them and choose the right columns if needed.")
         }
 
         private func unlock() {
@@ -414,7 +490,7 @@ extension Redesign {
                 Redesign.hairline
                 DetailRow(label: "Rows", value: "\(review.rows.count)")
                 Redesign.hairline
-                DetailRow(label: "Already recorded", value: "\(review.matched.count)")
+                DetailRow(label: "Already saved", value: "\(review.matched.count)")
                 if review.layout != nil && !review.needsColumns {
                     Redesign.hairline
                     Button { withAnimation { showColumns.toggle() } } label: {
@@ -439,7 +515,7 @@ extension Redesign {
                 Text("Apple Intelligence chose the money columns. Check them under Columns.")
                     .rdText(.caption).foregroundStyle(Theme.muted)
             } else if let check = review.balanceCheck, !check.allAddUp {
-                Text("Some amounts don't match the balance on the statement. Some rows may be read wrong or missing. Check them before you add them.")
+                Text("Some amounts don't match the statement's balance. Some rows may be read wrong or missing. Check them before adding.")
                     .rdText(.caption).foregroundStyle(Theme.muted)
                 ReportLink { reporting = true }
             }
@@ -447,7 +523,7 @@ extension Redesign {
                 ColumnsPicker(review: review, layout: layout) { showColumns = false }
             }
             ToggleRow(title: "Purchases show as positive numbers",
-                      detail: "Card statements often list purchases without a minus sign. Turn this on if money out appears as money in below.",
+                      detail: "Turn this on if money you spent shows as money in.",
                       isOn: $review.flipSigns)
             Problem(text: review.error)
             if review.error == nil, let problem = review.currencyProblem { Problem(text: problem) }
@@ -471,8 +547,14 @@ extension Redesign {
                 }
             }
             .padding(.top, 8)
+            if !review.doubtful.isEmpty {
+                let n = review.doubtful.count
+                Text("\(n) \(n == 1 ? "payment needs" : "payments need") a look. \(n == 1 ? "It's" : "They're") left out until you check \(n == 1 ? "it" : "them").")
+                    .rdText(.detail).foregroundStyle(Theme.amber)
+                    .accessibilityIdentifier("needALook")
+            }
             if review.inbox.isEmpty {
-                Text("Everything in this file is already recorded.").rdText(.detail).foregroundStyle(Theme.muted)
+                Text("Everything in this file is already saved.").rdText(.detail).foregroundStyle(Theme.muted)
                 balanceCheck
             } else {
                 Divided(items: review.inbox) { row in
@@ -480,7 +562,9 @@ extension Redesign {
                              options: review.options(for: row), label: review.label(for: row),
                              prompt: review.prompt(for: row), lookalike: review.lookalike(for: row),
                              addAccount: review.ownTransfers.contains(row.id) ? { review.addOwnAccount(for: row) } : nil,
-                             addLoan: review.loanRows.contains(row.id) ? { review.addLoan(for: row) } : nil)
+                             addLoan: review.loanRows.contains(row.id) ? { review.addLoan(for: row) } : nil,
+                             doubt: review.doubt(about: row), canTick: review.canTick(row),
+                             check: { checking = row })
                 }
                 .padding(.horizontal, 16)
                 .rdPanel(padding: 0)
@@ -490,10 +574,11 @@ extension Redesign {
             if !review.matched.isEmpty {
                 Button { withAnimation { showMatched.toggle() } } label: {
                     HStack {
-                        Text("Already recorded · \(review.matched.count)").rdText(.section)
+                        Text("Already saved · \(review.matched.count)").rdText(.section)
                         Spacer()
                         Image(systemName: showMatched ? "chevron.up" : "chevron.down").font(.caption)
                     }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 8)
@@ -501,7 +586,7 @@ extension Redesign {
                     Divided(items: review.rows.filter { review.matched[$0.id] != nil }) { row in
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(private: app.hidesDetails ? "Entry" : row.description).rdText(.cardTitle).lineLimit(1)
+                                Text(private: app.hidesDetails ? "Item" : row.description).rdText(.cardTitle).lineLimit(1)
                                 Text(app.fullDay(row.date)).rdText(.caption).foregroundStyle(Theme.muted)
                             }
                             Spacer()
@@ -518,7 +603,7 @@ extension Redesign {
                 Text(review.summary).rdText(.caption).foregroundStyle(Theme.muted).frame(maxWidth: .infinity).multilineTextAlignment(.center)
                     .padding(.top, 8)
                 Button(review.ready.isEmpty ? "Choose a category to add"
-                       : "Add \(review.ready.count) \(review.ready.count == 1 ? "entry" : "entries")") { review.add() }
+                       : "Add \(review.ready.count) \(review.ready.count == 1 ? "item" : "items")") { review.add() }
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(review.ready.isEmpty || review.currencyProblem != nil)
                     .accessibilityIdentifier("addImported")
@@ -545,7 +630,7 @@ extension Redesign {
                 if !missing.isEmpty || !deleted.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("The bank doesn't show these").rdText(.detailStrong)
-                        Redesign.footnote("These are in the app, but not on this statement. Payments can take a few days to reach the bank, so this is often fine. Only delete one if you saved the same payment twice.")
+                        Redesign.footnote("These are in the app but not on the statement. Often they just haven't reached the bank yet. Only delete one if you saved the same payment twice.")
                         ForEach(missing, id: \.0) { id, line in
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(private: line).rdText(.detail)
@@ -589,7 +674,7 @@ extension Redesign {
                 if !waiting.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Not on the statement yet").rdText(.detailStrong)
-                        Redesign.footnote("Card payments take a few days to reach the bank. The app leaves these out of the check below.")
+                        Redesign.footnote("Card payments take a few days to reach the bank. They're left out of this check.")
                         ForEach(waiting, id: \.0) { _, line in Text(private: line).rdText(.detail) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -609,10 +694,10 @@ extension Redesign {
                         } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.primary) }
                         .rdText(.detail)
                     } else {
-                        Text(private: "Your statement ends at \(app.money(check.statement)) on \(app.day(day)). For the same entries, the app has \(app.money(check.calculated)).")
+                        Text(private: "Your statement ends at \(app.money(check.statement)) on \(app.day(day)). For the same items, the app has \(app.money(check.calculated)).")
                             .rdText(.detail)
                         if review.gaps?.missing.isEmpty == false {
-                            Redesign.footnote("Check the entries above first: they may explain the difference.")
+                            Redesign.footnote("Check the items above first: they may explain the difference.")
                         }
                         Redesign.footnote(check.difference.isNegative
                             ? "Using the statement's balance takes \(app.money(check.difference.magnitude)) off this account."
@@ -623,7 +708,7 @@ extension Redesign {
                     }
                     // The account page shows today's balance, which also counts what the statement doesn't have yet
                     if review.balanceToday != check.calculated {
-                        Redesign.footnote("The account shows \(app.money(review.balanceToday)) today, because it also counts entries that aren't on this statement yet.")
+                        Redesign.footnote("The account shows \(app.money(review.balanceToday)) today, because it also counts items that aren't on this statement yet.")
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -785,11 +870,16 @@ extension Redesign {
         var addAccount: (() -> Void)? = nil
         /// Pays a loan that isn't in the app yet
         var addLoan: (() -> Void)? = nil
+        /// Why the running balance doubts this row, or that a cell couldn't be read
+        var doubt: String? = nil
+        /// A row with an unread cell can't be ticked until it's put right
+        var canTick = true
+        var check: () -> Void = {}
         @Environment(AppModel.self) private var app
 
         var body: some View {
             HStack(alignment: .top, spacing: 12) {
-                Button { skipped.toggle() } label: {
+                Button { if skipped && !canTick { check() } else { skipped.toggle() } } label: {
                     Image(systemName: skipped ? "circle" : "checkmark.circle.fill")
                         .font(.title3)
                         .foregroundStyle(skipped ? Theme.muted : Theme.primary)
@@ -801,15 +891,26 @@ extension Redesign {
 
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(private: app.hidesDetails ? "Entry" : row.description.isEmpty ? "No description" : row.description)
+                        Text(private: app.hidesDetails ? "Item" : row.description.isEmpty ? "No description" : row.description)
                             .rdText(.cardTitle).lineLimit(2).strikethrough(skipped)
                         Spacer(minLength: 8)
                         Text(private: (row.amount.isNegative ? "−" : "+") + app.money(row.amount.magnitude))
                             .rdText(.amount).foregroundStyle(row.amount.isNegative ? Theme.foreground : Theme.primary)
                     }
                     Text(app.fullDay(row.date)).rdText(.caption).foregroundStyle(Theme.muted)
+                    if let doubt {
+                        Button(action: check) {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text(doubt).multilineTextAlignment(.leading)
+                                Text("Check").fontWeight(.semibold)
+                            }
+                            .rdText(.caption).foregroundStyle(Theme.amber)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("checkRow")
+                    }
                     if let lookalike {
-                        Text(private: "Maybe already recorded as \(app.hidesDetails || lookalike.memo.isEmpty ? "an entry" : lookalike.memo) on \(app.fullDay(lookalike.date))")
+                        Text(private: "Maybe already saved as \(app.hidesDetails || lookalike.memo.isEmpty ? "an item" : lookalike.memo) on \(app.fullDay(lookalike.date))")
                             .rdText(.caption).foregroundStyle(Theme.amber)
                     }
                     if skipped {
@@ -922,7 +1023,7 @@ extension Redesign {
                     .accessibilityIdentifier("captureSiri")
             }
             .rdPanel(padding: 0)
-            Redesign.footnote("Anything Nokael isn't sure of waits on To do for you. A payment that arrives by Apple Pay and by bank message is saved once.")
+            Redesign.footnote("If a payment appears in both Apple Pay and a bank message, the app saves it once. Anything the app isn't sure about waits in To do.")
                 .padding(.top, 10).padding(.horizontal, 4).padding(.bottom, 24)
             let traces = app.store.captureTraces
             if !traces.isEmpty {
@@ -983,12 +1084,12 @@ extension Redesign {
                 }
                 .rdPanel()
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Want a button for one? This lists them in Shortcuts; press and hold one to add it to your Home Screen or Action button.")
+                    Text("Want a button? Press and hold one in Shortcuts to add it to your Home Screen or Action button.")
                         .rdText(.detail).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                     ShortcutsLink().shortcutsLinkStyle(.automaticOutline)
                 }
                 .padding(.top, 16).padding(.horizontal, 4)
-                Redesign.footnote("Entries from Siri use your last account and the category you used before for that shop. Anything Nokael had to guess is marked for review.")
+                Redesign.footnote("Siri uses your last account and the category you last used for that shop. Anything it guesses waits in To do.")
                     .padding(.top, 16).padding(.horizontal, 4).padding(.bottom, 24)
             }
         }
@@ -1031,8 +1132,8 @@ extension Redesign {
                     .rdPanel(padding: 0)
                 }
                 Redesign.footnote(links.isEmpty
-                                  ? "Each tap of your iPhone or Watch is saved for review. The first time a card is used, choose its account once."
-                                  : "A new card appears here the first time you use it. Forget one to choose its account again.")
+                                  ? "Each Apple Pay tap is saved for you to check. Choose a card's account once."
+                                  : "A card shows here after its first use. Tap Forget to choose its account again.")
                     .padding(.top, 10).padding(.horizontal, 4).padding(.bottom, 24)
             }
         }
@@ -1084,7 +1185,7 @@ extension Redesign {
                 .padding(.horizontal, 16)
                 .rdPanel(padding: 0)
                 if chosen.isEmpty {
-                    Redesign.footnote("With no bank added, any message that reads like a purchase is saved. Add your bank so messages from anyone else are ignored.")
+                    Redesign.footnote("Add your bank so only its messages are saved.")
                         .padding(.top, 10).padding(.horizontal, 4)
                 }
                 if addingBank {
@@ -1167,7 +1268,7 @@ extension Redesign {
                     .disabled(testText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("captureTestButton")
                 if let testRun { testResult(testRun) }
-                Redesign.footnote("Nothing is saved. Messages are read on this iPhone and never leave it; only the purchase is kept, not the message.")
+                Redesign.footnote("Messages are read on this iPhone and never leave it. Only the purchase is kept.")
                     .padding(.horizontal, 4)
             }
             .padding(.bottom, 24)
@@ -1186,7 +1287,7 @@ extension Redesign {
                         Text(private: (read.spent ? "" : "From ") + read.name).rdText(.body)
                     }
                 }
-                Text(private: hidesTraces && verdict != .ignored ? "Hidden in Privacy Mode." : run.explanation)
+                Text(private: hidesTraces && verdict != .ignored ? "Amounts hidden." : run.explanation)
                     .rdText(.detail).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 Button(testSteps ? "Hide each step" : "Show each step") { withAnimation { testSteps.toggle() } }
                     .rdText(.detail).foregroundStyle(Theme.primary)
@@ -1205,7 +1306,7 @@ extension Redesign {
             let traces = app.store.captureTraces
             VStack(alignment: .leading, spacing: 0) {
                 if traces.isEmpty {
-                    Text("Nothing has reached Nokael Money yet. Each bank message and Wallet tap will show here with what became of it.")
+                    Text("Nothing has come in yet. Bank messages and Apple Pay taps will show here.")
                         .rdText(.detail).foregroundStyle(Theme.muted).rdPanel()
                 } else {
                     VStack(spacing: 0) {
@@ -1219,7 +1320,7 @@ extension Redesign {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text("\(trace.verdict.title) · \(trace.source.title) · \(trace.date.formatted(.relative(presentation: .named)))")
                                             .rdText(.detailStrong)
-                                        Text(private: hidesTraces ? "Hidden in Privacy Mode." : trace.explanation).rdText(.caption)
+                                        Text(private: hidesTraces ? "Amounts hidden." : trace.explanation).rdText(.caption)
                                             .foregroundStyle(Theme.muted).lineLimit(openTrace == trace.id ? nil : 2)
                                     }
                                     .multilineTextAlignment(.leading)
@@ -1242,16 +1343,16 @@ extension Redesign {
                     }
                     .padding(.horizontal, 16)
                     .rdPanel(padding: 0)
-                    Button("Clear these records") { confirmClear = true }
+                    Button("Clear this list") { confirmClear = true }
                         .rdText(.detail).foregroundStyle(Theme.primary).frame(minHeight: 44)
                         .accessibilityIdentifier("clearCaptureRecords")
-                        .confirmationDialog("Clear these records?", isPresented: $confirmClear, titleVisibility: .visible) {
-                            Button("Clear records", role: .destructive) {
-                                traceProblem = app.attempt("Records cleared. Your entries are as they were.", closing: false) {
+                        .confirmationDialog("Clear this list?", isPresented: $confirmClear, titleVisibility: .visible) {
+                            Button("Clear list", role: .destructive) {
+                                traceProblem = app.attempt("List cleared. Nothing you saved was changed.", closing: false) {
                                     try app.store.clearCaptureTraces()
                                 }
                             }
-                        } message: { Text("Only this list goes. Every entry the messages made stays.") }
+                        } message: { Text("Only this list goes. Everything the messages saved stays.") }
                     Problem(text: traceProblem)
                 }
             }
@@ -1264,10 +1365,10 @@ extension Redesign {
             let deleted = current == nil ? trace.entryId.flatMap { app.store.entryRecord($0) } : nil
             VStack(alignment: .leading, spacing: 4) {
                 if let current {
-                    Button(trace.joined == true ? "Open the entry it joined" : "Open entry") { app.open(.transaction(current)) }
+                    Button(trace.joined == true ? "Open the item it joined" : "Open item") { app.open(.transaction(current)) }
                         .accessibilityIdentifier("openTraceEntry")
                 } else if let deleted {
-                    Button("Open the deleted entry") { app.open(.transaction(deleted.id)) }
+                    Button("Open the deleted item") { app.open(.transaction(deleted.id)) }
                         .accessibilityIdentifier("openTraceEntry")
                 }
                 if trace.joined == true || (current == nil && deleted == nil),
@@ -1297,7 +1398,7 @@ extension Redesign {
             if let last {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(label) \(last.0.formatted(.relative(presentation: .named)))").rdText(.detailStrong)
-                    Text(private: app.hidesDetails ? "Hidden in Privacy Mode." : last.1).rdText(.caption).foregroundStyle(Theme.muted)
+                    Text(private: app.hidesDetails ? "Amounts hidden." : last.1).rdText(.caption).foregroundStyle(Theme.muted)
                 }
                 .rdPanel()
                 .padding(.top, 12)
@@ -1456,7 +1557,7 @@ extension Redesign {
                             .accessibilityLabel(step.mark == .done ? "Done" : step.mark == .failed ? "Stopped here" : "Not reached")
                         VStack(alignment: .leading, spacing: 2) {
                             Text(step.title).rdText(.detailStrong)
-                            Text(private: hidden && step.mark == .done ? "Hidden in Privacy Mode." : step.detail)
+                            Text(private: hidden && step.mark == .done ? "Amounts hidden." : step.detail)
                                 .rdText(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                         }
                     }

@@ -10,7 +10,7 @@ func serif(_ size: CGFloat) -> NSFont {
     return NSFont(descriptor: base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor, size: size) ?? base
 }
 let pages: [(String, String, String)] = [
-    ("home", "Know what's safe\nto spend", "After bills, savings and your budget"),
+    ("home", "Know what's safe\nto spend", "After bills and money you've set aside"),
     ("accounts", "Every account\nat a glance", "Cash, savings, cards and loans"),
     ("budget", "Give your money\na plan", "Set a budget and see what's left"),
     ("bills", "Never miss\na bill", "A reminder before each one is due"),

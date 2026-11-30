@@ -13,24 +13,27 @@ import NokaelCore
 extension Redesign {
     struct TransactionRow: View {
         @Environment(AppModel.self) private var app
+        @Environment(\.dynamicTypeSize) private var typeSize
         let t: Transaction
         /// Shows the account in the caption in place of the category, as inside an account
         var showsAccount = false
 
         var body: some View {
+            // At the largest text sizes the amount goes under the name and the words wrap rather than being cut off
+            let large = typeSize.isAccessibilitySize
             Button { app.open(.transaction(t.id)) } label: {
-                HStack(spacing: 12) {
-                    IconBox(app.icon(of: t), small: true)
+                (large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 12))) {
+                    if !large { IconBox(app.icon(of: t), small: true) }
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(app.name(of: t)).rdText(.cardTitle).lineLimit(1)
+                        Text(app.name(of: t)).rdText(.cardTitle).lineLimit(large ? nil : 1)
                             .strikethrough(t.voided)
-                        HStack(spacing: 6) {
-                            Text(caption).lineLimit(1)
-                            if t.voided { tag("Deleted", Theme.muted) } else if t.needsReview { tag("New", Theme.amber) }
+                        (large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 6))) {
+                            Text(caption).lineLimit(large ? nil : 1)
+                            if t.voided { tag(t.removal?.tag ?? "Deleted", Theme.muted) } else if t.needsReview { tag("New", Theme.amber) }
                         }
                         .rdText(.caption).foregroundStyle(Theme.muted)
                     }
-                    Spacer(minLength: 8)
+                    if !large { Spacer(minLength: 8) }
                     Text(private: sign + " " + app.money(t.amount))
                         .rdText(.amount)
                         .strikethrough(t.voided)
@@ -58,21 +61,29 @@ extension Redesign {
 
     struct BillRow: View {
         @Environment(AppModel.self) private var app
+        @Environment(\.dynamicTypeSize) private var typeSize
         let bill: Bill
         var compact = false
 
         var body: some View {
+            // At the largest text sizes the amount and status go under the name and the words wrap rather than being cut off
+            let large = typeSize.isAccessibilitySize
             Button { app.open(.bill(bill.id)) } label: {
-                HStack(spacing: 12) {
-                    IconBox(symbol: bill.isIncome ? "arrow.down.left" : bill.debtId != nil ? "creditcard" : "doc.text",
-                            tone: bill.status == .overdue ? .alert : .green, small: true)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(app.name(of: bill)).rdText(.cardTitle).lineLimit(1)
-                        Text("\(bill.isIncome ? "Expected" : "Due") \(app.fullDay(bill.due))" + (!compact && bill.recurring != "One time" ? " · \(bill.recurring)" : ""))
-                            .rdText(.caption).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.85)
+                (large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))) {
+                    if !large {
+                        IconBox(symbol: bill.isIncome ? "arrow.down.left" : bill.debtId != nil ? "creditcard" : "doc.text",
+                                tone: bill.status == .overdue ? .alert : .green, small: true)
                     }
-                    Spacer(minLength: 8)
-                    VStack(alignment: .trailing, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        (large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))) {
+                            Text(app.name(of: bill)).rdText(.cardTitle).lineLimit(large ? nil : 1)
+                            if !app.allowed(.bill(bill.itemId)) { PlusTag() }
+                        }
+                        Text("\(bill.isIncome ? (bill.status == .paid ? "Arrived" : "Expected") : "Due") \(app.fullDay(bill.due))" + (!compact && bill.recurring != "One time" ? " · \(bill.recurring)" : ""))
+                            .rdText(.caption).foregroundStyle(Theme.muted).lineLimit(large ? nil : 1).minimumScaleFactor(0.85)
+                    }
+                    if !large { Spacer(minLength: 8) }
+                    (large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5)) : AnyLayout(VStackLayout(alignment: .trailing, spacing: 5))) {
                         app.amount(bill.amount).rdText(.amount)
                         StatusPill(bill: bill, today: app.today)
                     }
@@ -96,7 +107,10 @@ extension Redesign {
                 HStack(alignment: compact ? .center : .top, spacing: 12) {
                     if compact { IconBox(symbol: Redesign.kindSymbol(account.kind), small: true) }
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(app.accountLabel(account.id)).rdText(.cardTitle).lineLimit(1)
+                        HStack(spacing: 6) {
+                            Text(app.accountLabel(account.id)).rdText(.cardTitle).lineLimit(1)
+                            if !app.allowed(.account(account.id)) { PlusTag() }
+                        }
                         Text(app.reference(of: account) + (compact && account.isLiability ? " · Owed" : ""))
                             .rdText(.caption).tracking(0.7).foregroundStyle(muted)
                         if !compact {
@@ -247,7 +261,7 @@ extension Redesign {
         @State private var allTasks = false
 
         var body: some View {
-            let tasks = HomeTask.all(app.snapshot)
+            let tasks = HomeTask.all(app.snapshot, isPlus: app.isPlus)
             // While Start here shows, empty sections stay out of the way; they come back once they have something in them
             let starting = app.snapshot.startPlan != nil
             VStack(alignment: .leading, spacing: 26) {
@@ -256,8 +270,8 @@ extension Redesign {
                         .accessibilityIdentifier("safeToSpend")
                         .overlay(alignment: .topTrailing) { PrivacyToggle().padding(.top, 6).padding(.trailing, 6) }
                     HStack(spacing: 8) {
-                        mini("Current cash", "wallet.bifold", app.cash)
-                        mini("Kept back", "doc.text", app.reserved)
+                        mini("Money you have", "wallet.bifold", app.cash)
+                        mini(app.reservedLabel, "doc.text", app.reserved)
                     }
                     if app.shortfall > 0 {
                         Button { app.go(.bills) } label: {
@@ -270,6 +284,8 @@ extension Redesign {
                                 Image(systemName: "chevron.right")
                             }
                             .rdText(.caption).foregroundStyle(Theme.muted).padding(.horizontal, 4).padding(.top, 2)
+                            // The whole row answers a tap, not only the words and the arrow
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -277,13 +293,22 @@ extension Redesign {
 
                 if let plan = app.snapshot.startPlan { StartHereCard(plan: plan) }
 
+                // Only when something needs the person; done or cleared, it goes
                 if !tasks.isEmpty {
                     VStack(alignment: .leading, spacing: 0) {
-                        SectionHeading(title: "To do", action: tasks.count > 3 ? (allTasks ? "Show fewer" : "Show \(tasks.count - 3) more") : nil) {
-                            withAnimation(.snappy) { allTasks.toggle() }
+                        SectionHeading(title: "To do", action: "Clear all") {
+                            withAnimation(.snappy) { app.clear(tasks) }
                         }
+                        .accessibilityIdentifier("clearAllTasks")
                         Divided(items: Array(tasks.prefix(allTasks ? tasks.count : 3))) { TaskRow(task: $0) }
                             .rdPanel(padding: 14)
+                        if tasks.count > 3 {
+                            Button(allTasks ? "Show fewer" : "Show \(tasks.count - 3) more") {
+                                withAnimation(.snappy) { allTasks.toggle() }
+                            }
+                            .rdText(.detail).foregroundStyle(Theme.primary)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                        }
                     }
                 }
 
@@ -311,29 +336,13 @@ extension Redesign {
                     }
                 }
 
-                if let card = app.cards.first {
-                    VStack(alignment: .leading, spacing: 8) {
-                        SectionHeading(title: app.cards.count > 1 ? "Your Credit Cards" : "Your Credit Card", action: "View card") {
-                            app.open(.account(card.id))
-                        }
-                        CardFaceButton(card: card)
-                        Redesign.footnote("Credit is borrowed money, not part of your available cash.").padding(.horizontal, 4)
+                // Accounts live on their own tab. Only someone with none yet is offered one here.
+                if app.accounts.isEmpty {
+                    Button { app.open(.newAccount(loan: false)) } label: {
+                        EmptyNote(text: "No accounts yet. Add the bank account or cash you spend from.")
+                            .rdPanel(padding: 14)
                     }
-                }
-
-                VStack(alignment: .leading, spacing: 0) {
-                    SectionHeading(title: "Your Accounts", action: "See all") { app.go(.accounts) }
-                    Group {
-                        if app.accounts.isEmpty {
-                            Button { app.open(.newAccount(loan: false)) } label: {
-                                EmptyNote(text: "No accounts yet. Add the bank account or cash you spend from.")
-                            }
-                            .buttonStyle(.plain)
-                        } else {
-                            Divided(items: Array(app.accounts.prefix(3))) { AccountRow(account: $0, compact: true) }
-                        }
-                    }
-                    .rdPanel(padding: 14)
+                    .buttonStyle(.plain)
                 }
 
                 if !(starting && app.transactions.isEmpty) {
@@ -527,11 +536,6 @@ extension Redesign {
                 findingRow(finding)
             } else if case .sameBills(let a, let b) = task {
                 sameBillsRow(a, b)
-            } else if case .setUp = task {
-                // No regular pay or no bills: say so once and it stops asking
-                row.contextMenu {
-                    Button("Not for me") { try? app.store.updateSettings { $0.dismissedFindings.append(task.id) } }
-                }
             } else {
                 row
             }
@@ -544,7 +548,7 @@ extension Redesign {
                 IconBox(symbol: symbol, tone: tone, small: true)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(private: title).rdText(.cardTitle)
-                    Text(private: detail).rdText(.caption).foregroundStyle(Theme.muted)
+                        .accessibilityHint(Text(private: detail))
                     HStack(spacing: 16) {
                         if f.kind == .loan {
                             Button("It's a loan") {
@@ -555,17 +559,17 @@ extension Redesign {
                             .accessibilityIdentifier("findingIsLoan")
                         }
                         Button(f.kind == .loan ? "Just a bill" : "Yes, add it") {
+                            guard app.check(.newBill) else { return }
                             do { try app.store.acceptFinding(f, accountId: app.snapshot.accounts.first { $0.spendable }?.id) }
                             catch { app.toast = Toast(message: StoreError.from(error).errorDescription ?? "Couldn't add it.", isError: true) }
                         }
                         .rdText(.label).foregroundStyle(f.kind == .loan ? Theme.foreground : Theme.primary)
                         .accessibilityIdentifier("acceptFinding")
-                        Button("Not this") { try? app.store.dismissFinding(f) }
-                            .rdText(.label).foregroundStyle(Theme.muted)
                     }
                     .buttonStyle(.plain)
                 }
                 Spacer(minLength: 0)
+                clearButton
             }
             .padding(.vertical, 12)
         }
@@ -577,17 +581,14 @@ extension Redesign {
                 IconBox(symbol: symbol, tone: tone, small: true)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(private: title).rdText(.cardTitle)
-                    Text(private: detail).rdText(.caption).foregroundStyle(Theme.muted)
-                    HStack(spacing: 16) {
-                        Button("Keep one") { choosing = true }
-                            .rdText(.label).foregroundStyle(Theme.primary)
-                            .accessibilityIdentifier("keepOneBill")
-                        Button("Both are real") { try? app.store.updateSettings { $0.dismissedFindings.append(task.id) } }
-                            .rdText(.label).foregroundStyle(Theme.muted)
-                    }
-                    .buttonStyle(.plain)
+                        .accessibilityHint(Text(private: detail))
+                    Button("Keep one") { choosing = true }
+                        .rdText(.label).foregroundStyle(Theme.primary)
+                        .accessibilityIdentifier("keepOneBill")
+                        .buttonStyle(.plain)
                 }
                 Spacer(minLength: 0)
+                clearButton
             }
             .padding(.vertical, 12)
             .confirmationDialog("Which one do you keep?", isPresented: $choosing, titleVisibility: .visible) {
@@ -607,22 +608,37 @@ extension Redesign {
                 ?? item.schedule.start
         }
 
+        /// The title only; what it means is read out by VoiceOver
         private var row: some View {
             let (symbol, tone, title, detail) = look
-            return Button(action: run) {
-                HStack(spacing: 12) {
-                    IconBox(symbol: symbol, tone: tone, small: true)
-                    VStack(alignment: .leading, spacing: 4) {
+            return HStack(spacing: 4) {
+                Button(action: run) {
+                    HStack(spacing: 12) {
+                        IconBox(symbol: symbol, tone: tone, small: true)
                         Text(private: title).rdText(.cardTitle).multilineTextAlignment(.leading)
-                        Text(private: detail).rdText(.caption).foregroundStyle(Theme.muted).multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.muted)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
                 }
-                .padding(.vertical, 12)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityHint(Text(private: detail))
+                clearButton
+            }
+        }
+
+        /// Not doing it: the task goes until something new happens
+        private var clearButton: some View {
+            Button {
+                withAnimation(.snappy) { app.clear([task]) }
+            } label: {
+                Image(systemName: "xmark").font(.caption.weight(.semibold)).foregroundStyle(Theme.muted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Clear")
+            .accessibilityIdentifier("clearTask")
         }
 
         private var look: (String, IconBox.Tone, String, String) {
@@ -634,7 +650,7 @@ extension Redesign {
                 let state = s.state(of: occ)
                 return ("doc.text", state == .overdue ? .alert : .green,
                         state == .overdue ? "\(name) is overdue" : state == .partiallyPaid ? "\(name) is part paid" : "\(name) is due today",
-                        "\(app.money(occ.remaining)) to pay. Record the payment once it's made.")
+                        "\(app.money(occ.remaining)) to pay. Mark it as paid once you've paid.")
             case .billLink(let suggestion):
                 let name = app.hidesDetails ? "a bill" : suggestion.item.name
                 return ("link", .green, "Is this your \(name) payment?",
@@ -642,10 +658,10 @@ extension Redesign {
             case .sameBills(let a, let b):
                 let names = app.hidesDetails ? "Two bills" : "\(a.name) and \(b.name)"
                 return ("doc.on.doc", .alert, "Is this the same bill twice?",
-                        "\(names) are both \(app.money(a.amount)), due \(app.day(nextDue(a))) and \(app.day(nextDue(b))). If you keep both, the money is put aside twice.")
+                        "\(names) are both \(app.money(a.amount)), due \(app.day(nextDue(a))) and \(app.day(nextDue(b))). Keeping both sets the money aside twice.")
             case .payday(let item, _):
                 return ("arrow.down.left", .green, "Payday? Got your \(app.hidesDetails ? "salary" : item.name.lowercased())",
-                        "Record it, plan this month's budget and top up your goals in one go.")
+                        "Add it, plan this month's budget and top up your goals in one go.")
             case .overspent(let c, let by):
                 return ("exclamationmark.circle", .alert, "\(app.hidesDetails ? "A category" : c.name) is over budget",
                         "\(app.money(by)) more than planned. Move money from another category to cover it.")
@@ -653,7 +669,7 @@ extension Redesign {
                 return ("leaf", .green, "\(app.money(total)) spent with no budget",
                         app.hidesDetails ? "Give those categories a budget." : "In \(cats.prefix(2).map(\.name).joined(separator: " and "))\(cats.count > 2 ? " and more" : ""). Set a budget for them.")
             case .review(let count):
-                return ("sparkles", .green, count == 1 ? "1 automatic entry to check" : "\(count) automatic entries to check",
+                return ("sparkles", .green, String(localized: "\(count) automatic items to check"),
                         "Saved from Apple Pay, a bank message or Siri. Make sure each looks right.")
             case .unplanned(let m):
                 return m.isNegative
@@ -664,7 +680,7 @@ extension Redesign {
                 let amount = app.money(balance.magnitude)
                 if balance.isNegative {
                     return ("person.2", .alert, "Pay \(name) back \(amount)",
-                            "You planned to by \(due.map { $0.formatted(.dateTime.day().month()) } ?? "now"). Record it once you have, or pick a new date.")
+                            "You planned to by \(due.map { $0.formatted(.dateTime.day().month()) } ?? "now"). Tap Pay back once you have, or pick a new date.")
                 }
                 if let due {
                     return ("person.2", .alert, "\(name) owes you \(amount)",
@@ -674,10 +690,13 @@ extension Redesign {
                 return ("person.2", .green, "\(name) owes you \(amount)", "Nothing has been paid back since \(since).")
             case .stale(let a):
                 return ("checkmark.seal", .green, "Check \(app.accountLabel(a.id))'s balance",
-                        "It hasn't been checked for a while. Compare it with your bank so safe to spend stays right.")
+                        "Balance not checked for a while. Compare it with your bank so Safe to spend stays right.")
+            case .bankBalance(let a, let bank, let mine):
+                return ("checkmark.seal", .alert, "Your bank says \(app.accountLabel(a.id)) has \(app.money(bank))",
+                        "The app has \(app.money(mine)). Check the latest items, or fix the balance.")
             case .backup(let never):
                 return ("externaldrive", .green, never ? "Save your first backup" : "Time for a fresh backup",
-                        "Your money is only on this iPhone. A backup file keeps it safe.")
+                        "A backup file keeps what you've added safe.")
             case .finding(let f):
                 let when = "next on \(app.day(f.nextDate))"
                 switch f.kind {
@@ -686,7 +705,7 @@ extension Redesign {
                             "Seen in your statement, \(when). Safe to spend will last until payday.")
                 case .loan:
                     return ("building.columns", .green, "A loan payment of \(app.money(f.amount))?",
-                            "Seen in your statement, \(when). Add the loan to track what's left, or just keep the payment as a bill.")
+                            "Seen in your statement, \(when). Add the loan to track what's left to pay, or keep it as a bill.")
                 case .bill:
                     return ("doc.text", .green, "\(app.hidesDetails ? "A bill" : f.name) every month?",
                             "\(app.money(f.amount)) in each month of your statement, \(when). Add it as a bill.")
@@ -700,6 +719,9 @@ extension Redesign {
             case .setUp(.bills):
                 return ("doc.text", .green, "Add your regular bills",
                         "Rent, phone, a loan. The app keeps money ready for them.")
+            case .tryPlus:
+                return ("sparkles", .green, "Try Nokael Plus free for a week",
+                        "Every account and bill, backups, and payments saved for you.")
             }
         }
 
@@ -714,11 +736,13 @@ extension Redesign {
             case .review: app.open(.review)
             case .person(let p, _, _): app.open(.account(p.id))
             case .stale(let a): app.open(.reconcile(a.id))
+            case .bankBalance(let a, _, _): app.open(.account(a.id))
             case .backup: app.show(.data)
             case .finding: break
             case .finishLoan(let l): app.open(.finishLoan(l.id))
             case .setUp(.payday): app.open(.payday)
             case .setUp(.bills): app.go(.bills)
+            case .tryPlus: app.open(.plusOffer(.onOpen))
             }
         }
     }
@@ -740,7 +764,7 @@ extension Redesign {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(app.hidesAmounts ? "Show amounts" : "Hide amounts")
-            .accessibilityHint("Privacy Mode, across the whole app")
+            .accessibilityHint("Hide amounts everywhere")
             .sensoryFeedback(.selection, trigger: app.privacy.on)
         }
     }
@@ -781,7 +805,7 @@ extension Redesign {
             let savings = money.filter { $0.kind != .bank && $0.kind != .cash }
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Total Cash").rdText(.detail).foregroundStyle(Theme.muted)
+                    Text("In your accounts").rdText(.detail).foregroundStyle(Theme.muted)
                     app.amount(money.reduce(0) { $0 + $1.balance }).rdText(.balance).padding(.top, 8)
                     Button { app.open(.breakdown) } label: {
                         HStack(spacing: 4) {
@@ -789,15 +813,15 @@ extension Redesign {
                             Text(private: app.shortfall > 0 ? "You need \(app.money(app.shortfall)) more for your bills" : "\(app.money(app.safe)) safe to spend")
                             Image(systemName: "chevron.right")
                         }
-                        .rdText(.caption).foregroundStyle(Theme.primary)
+                        .rdText(.caption).foregroundStyle(Theme.primary).multilineTextAlignment(.leading)
                     }
                     .padding(.top, 12)
                     Button { app.show(.netWorth) } label: {
                         HStack(spacing: 4) {
-                            Text(private: "Net worth \(app.money(app.snapshot.netWorth.total))")
+                            Text(private: "Total after debts \(app.money(app.snapshot.netWorth.total))")
                             Image(systemName: "chevron.right")
                         }
-                        .rdText(.caption).foregroundStyle(Theme.muted)
+                        .rdText(.caption).foregroundStyle(Theme.muted).multilineTextAlignment(.leading)
                     }
                     .padding(.top, 6)
                 }
@@ -809,7 +833,7 @@ extension Redesign {
                             in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
                 if app.accounts.isEmpty {
-                    EmptyNote(text: "No accounts yet. Tap + to add the bank account or cash you spend from, or a card or loan.")
+                    EmptyNote(text: "No accounts yet. Tap + to add an account.")
                 } else {
                     Pills(options: ["All", "Current", "Savings", "Loans", "Cards"], selection: $filter).padding(.vertical, 16)
 
@@ -848,11 +872,12 @@ extension Redesign {
                     if filter == "All" && !app.archivedAccounts.isEmpty {
                         Button { withAnimation(.snappy) { showArchived.toggle() } } label: {
                             HStack {
-                                Text("Archived (\(app.archivedAccounts.count))")
+                                Text("Closed accounts (\(app.archivedAccounts.count))")
                                 Spacer()
                                 Image(systemName: "chevron.down").rotationEffect(.degrees(showArchived ? 180 : 0))
                             }
                             .rdText(.detail).foregroundStyle(Theme.muted).padding(.horizontal, 4).frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .padding(.top, 12)
@@ -924,6 +949,7 @@ extension Redesign {
         }
 
         private var status: String {
+            if category.archived { return "Turned off. What you spent still counts" }
             if category.budget <= 0 { return category.spent > 0 ? "No budget set" : "Set a budget" }
             if category.remaining < 0 { return "\(app.money(-category.remaining)) over" }
             return "\(app.money(category.remaining)) remaining"
@@ -932,6 +958,7 @@ extension Redesign {
 
     struct BudgetTab: View {
         @Environment(AppModel.self) private var app
+        @Environment(\.dynamicTypeSize) private var typeSize
         @State private var filter = "All"
 
         var body: some View {
@@ -939,7 +966,10 @@ extension Redesign {
             let all = app.categories()
             let total = all.reduce(Decimal(0)) { $0 + max(0, $1.budget) }
             let spent = all.reduce(Decimal(0)) { $0 + $1.spent }
-            let share = total > 0 ? min(1, (spent / total as NSDecimalNumber).doubleValue) : 0
+            // The real share for the words, the ring full at most: over budget shows as over, never as a calm 100%
+            let used = total > 0 ? (spent / total as NSDecimalNumber).doubleValue : 0
+            let share = min(1, used)
+            let over = total > 0 && spent > total
             let previous = BudgetMonth.adding(-1, to: app.month, calendar: app.calendar)
             let planned = all.contains { $0.allocated > 0 }
             let previousPlanned = app.categories(in: previous).contains { $0.allocated > 0 }
@@ -950,13 +980,15 @@ extension Redesign {
                         ForEach(months, id: \.self) { key in Text(label(key)).tag(key) }
                     }
                 } label: {
-                    HStack {
+                    // At the largest text sizes "This month" goes under the month rather than squeezing it
+                    (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())) {
                         Text(app.monthStart.formatted(.dateTime.month(.wide).year())).rdText(.body)
-                        Spacer()
+                        if !typeSize.isAccessibilitySize { Spacer() }
                         HStack(spacing: 4) { Text(app.isThisMonth ? "This month" : "Change month"); Image(systemName: "chevron.down") }
                             .rdText(.caption).foregroundStyle(Theme.muted)
                     }
                     .foregroundStyle(Theme.foreground)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .rdPanel(padding: 14)
                 }
                 .accessibilityLabel("Month, \(label(app.month))")
@@ -969,25 +1001,29 @@ extension Redesign {
                     }
                     .padding(.top, 16)
                 } else {
-                    HStack(spacing: 22) {
+                    // The ring and the figures side by side, or the figures under the ring at the largest text sizes
+                    (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 22)) : AnyLayout(HStackLayout(spacing: 22))) {
                         ZStack {
                             Circle().stroke(Theme.border, lineWidth: 10)
                             Circle().trim(from: 0, to: app.hidesCharts ? 0 : share)
-                                .stroke(Theme.primary, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                                .stroke(over ? Theme.destructive : Theme.primary, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
                             VStack(spacing: 2) {
-                                Text(app.percent(share)).rdText(.balance)
+                                Text(app.percent(used)).rdText(.balance).foregroundStyle(over ? Theme.destructive : Theme.foreground)
+                                    .lineLimit(1).minimumScaleFactor(0.5)
                                 Text("Spent").rdText(.detail).foregroundStyle(Theme.muted)
+                                    .lineLimit(1).minimumScaleFactor(0.5)
                             }
+                            .padding(.horizontal, 14)
                         }
                         .frame(width: 150, height: 150)
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(app.hidesCharts ? "Budget progress hidden" : "\(Int((share * 100).rounded())) percent of budget spent")
+                        .accessibilityLabel(app.hidesCharts ? "Budget progress hidden" : "\(Int((used * 100).rounded())) percent of budget spent")
 
                         VStack(alignment: .leading, spacing: 16) {
                             stat("Total Budget", total)
                             stat("Spent", spent)
-                            stat("Remaining", total - spent)
+                            if over { stat("Over by", spent - total) } else { stat("Remaining", total - spent) }
                         }
                     }
                     .padding(.vertical, 24)
@@ -1119,7 +1155,7 @@ extension Redesign {
                                 HStack(spacing: 12) {
                                     IconBox(symbol: "lock", small: true)
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(app.hidesDetails ? "Money put aside" : reserve.name).rdText(.cardTitle)
+                                        Text(app.hidesDetails ? "Savings" : reserve.name).rdText(.cardTitle)
                                         Text("Kept in \(app.accountLabel(reserve.accountId)) · not counted in Safe to spend").rdText(.caption).foregroundStyle(Theme.muted)
                                     }
                                     Spacer()
@@ -1204,7 +1240,14 @@ extension Redesign {
                 default: return $0.due <= horizon && ($0.isOpen || $0.due >= monthsAgo)
                 }
             }
-            let income = app.expectedIncome.filter { $0.isOpen && $0.due <= horizon }
+            // Income follows the same filter as bills: a salary still to come isn't "Paid" or "Overdue"
+            let income = app.expectedIncome.filter {
+                switch filter {
+                case "Paid": return $0.status == .paid && $0.due >= monthsAgo
+                case "Overdue": return $0.status == .overdue
+                default: return $0.isOpen && $0.due <= horizon
+                }
+            }
             VStack(alignment: .leading, spacing: 0) {
                 Pills(options: ["Upcoming", "Paid", "All", "Overdue"], selection: $filter)
                 Text(private: "\(app.money(app.safeToSpend.obligationsTotal)) kept for bills and payments not paid yet")
@@ -1213,13 +1256,14 @@ extension Redesign {
                     ForEach(filter == "Paid" ? shown.reversed() : shown) { BillRow(bill: $0) }
                     if shown.isEmpty {
                         EmptyNote(text: app.bills.isEmpty ? "No bills yet. Tap + to add rent, a phone plan or anything you pay regularly."
-                                  : filter == "Paid" ? "No paid bills yet. Record or link a payment to get started."
+                                  : filter == "Paid" ? "No paid bills yet. Mark a bill as paid, or link a payment."
                                   : filter == "Overdue" ? "Nothing overdue. A little peace of mind."
                                   : "All caught up. No bills need your attention.")
                     }
                 }
                 if !income.isEmpty {
-                    SectionHeading(title: "Expected income").padding(.top, 24)
+                    SectionHeading(title: filter == "Paid" ? "Income that arrived" : filter == "Overdue" ? "Income not arrived yet" : "Expected income")
+                        .padding(.top, 24)
                     VStack(spacing: 8) { ForEach(Array(income.prefix(4))) { BillRow(bill: $0) } }
                 }
                 Button { app.open(.schedules) } label: {
@@ -1237,7 +1281,7 @@ extension Redesign {
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 24)
-                Redesign.footnote("Record payments you've made, or link an existing transaction.\nNo bank payment is initiated.")
+                Redesign.footnote("Mark bills you've paid, or link a payment already saved.\nNo money is sent.")
                     .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 16)
             }
         }
@@ -1259,7 +1303,12 @@ extension Redesign {
         var body: some View {
             let monthName = app.today.formatted(.dateTime.month(.wide).year())
             let toReview = app.transactions.filter(\.needsReview)
-            let base = show == "Deleted" ? app.allTransactions.filter(\.voided) : show == "To review" ? toReview : app.transactions
+            // Deleted and merged ones; an edit's earlier version is in that entry's own history instead
+            let removed = app.allTransactions.filter { t in
+                guard t.voided else { return false }
+                switch t.removal { case .changed, .undone: return false; default: return true }
+            }
+            let base = show == "Deleted or merged" ? removed : show == "To review" ? toReview : app.transactions
             let shown = base.filter { t in
                 // Searches only what's on screen, so hidden names can't be found by typing them
                 (query.isEmpty || "\(app.name(of: t)) \(app.category(of: t)) \(app.hidesDetails ? "" : t.note) \(app.accountLabel(t.accountId))"
@@ -1275,7 +1324,7 @@ extension Redesign {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
-                    TextField("Search transactions...", text: $query).rdText(.body).submitLabel(.search)
+                    TextField("Search items...", text: $query).rdText(.body).submitLabel(.search)
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark").font(.caption) }.accessibilityLabel("Clear search")
                     }
@@ -1288,7 +1337,7 @@ extension Redesign {
 
                 if !toReview.isEmpty && show != "To review" {
                     Button { show = "To review" } label: {
-                        Label("\(toReview.count) automatic \(toReview.count == 1 ? "entry" : "entries") to check", systemImage: "sparkles")
+                        Label("\(toReview.count) automatic \(toReview.count == 1 ? "item" : "items") to check", systemImage: "sparkles")
                             .rdText(.captionStrong).foregroundStyle(Theme.primary).frame(minHeight: 32)
                     }
                     .buttonStyle(.plain)
@@ -1300,7 +1349,7 @@ extension Redesign {
                         menu($accountFilter, [nil] + (app.accounts + app.archivedAccounts).map { Optional($0.id) }) {
                             $0 == nil ? "All accounts" : app.accountLabel($0)
                         }
-                        menu($show, ["Everything", "To review", "Scheduled", "Deleted"]) { $0 }
+                        menu($show, ["Everything", "To review", "Scheduled", "Deleted or merged"]) { $0 }
                     }
                 }
 
@@ -1314,8 +1363,8 @@ extension Redesign {
                             Button("Show more") { limit += 200 }.buttonStyle(QuietButtonStyle()).padding(.top, 12)
                         }
                         if shown.isEmpty {
-                            EmptyNote(text: app.transactions.isEmpty ? "Nothing recorded yet. Tap + to add what you spent or received."
-                                      : "No matching transactions. Try another search or filter.")
+                            EmptyNote(text: app.transactions.isEmpty ? "Nothing saved yet. Tap + to add what you spent or received."
+                                      : "No matching items. Try another search or filter.")
                         }
                     }
                 }

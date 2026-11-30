@@ -33,6 +33,7 @@ extension Redesign {
         /// A transfer of more than the account holds, waiting for the person to say it's right
         @State private var short: (holds: Money, after: Money)?
         @State private var saving = false
+        @State private var confirmFormDelete = false
         @State private var loaded = false
         @State private var categoryTouched = false
         @State private var sentence = ""
@@ -126,12 +127,12 @@ extension Redesign {
                 if kind == .expense && !friendPaid { split }
                 if kind == .transfer {
                     AccountChoice(label: "To account", selection: $toAccountId, accounts: app.accounts.filter { $0.id != accountId })
-                    Redesign.explainer(transferMeaning + " This is a record only, not a bank transfer.")
+                    Redesign.explainer(transferMeaning + " This is saved in the app only. No bank transfer is made.")
                 } else if kind == .adjustment {
                     if let id = accountId, let target = money {
                         let current = app.snapshot.balance(id)
                         DetailCard {
-                            DetailRow(label: "Currently recorded", value: app.money(current))
+                            DetailRow(label: "In the app now", value: app.money(current))
                             DetailRow(label: "Change", value: (target.minorUnits >= current.minorUnits ? "+" : "−") + " " + app.money((target - current).magnitude))
                         }
                     }
@@ -161,14 +162,18 @@ extension Redesign {
                 }
                 Problem(text: problem)
                 Button(action: submit) {
-                    Text(saving ? "Saving…" : editing != nil ? "Save changes" : kind == .transfer ? "Record transfer" : kind == .adjustment ? "Correct balance" : "Save transaction")
+                    Text(saving ? "Saving…" : editing != nil ? "Save changes" : kind == .transfer ? "Add a transfer" : kind == .adjustment ? "Correct balance" : "Save")
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(saving)
                 .accessibilityIdentifier("saveEntry")
                 if let editing {
-                    Button(role: .destructive) { delete(editing) } label: { Text("Delete transaction").foregroundStyle(Theme.destructive) }
+                    Button(role: .destructive) { confirmFormDelete = true } label: { Text("Delete").foregroundStyle(Theme.destructive) }
                         .buttonStyle(QuietButtonStyle())
+                        .confirmationDialog("Delete this item?", isPresented: $confirmFormDelete, titleVisibility: .visible) {
+                            Button("Delete", role: .destructive) { delete(editing) }
+                            Button("Cancel", role: .cancel) {}
+                        } message: { Text("Your balances go back. You can bring it back from Recently deleted.") }
                 }
             }
             .onAppear(perform: load)
@@ -178,7 +183,7 @@ extension Redesign {
                 Button("Cancel", role: .cancel) { short = nil }
             } message: {
                 if let short {
-                    Text(private: "The app shows \(app.money(short.holds)) in \(app.accountLabel(accountId)), so this would leave \(app.money(short.after)). If money came in that the app didn't hear about, move it anyway, or record that money first.")
+                    Text(private: "The app shows \(app.money(short.holds)) in \(app.accountLabel(accountId)), so this leaves \(app.money(short.after)). If money came in that the app doesn't know about, move it anyway or add that money first.")
                 }
             }
         }
@@ -420,13 +425,13 @@ extension Redesign {
         private var transferMeaning: String {
             let s = app.snapshot
             guard let from = s.account(accountId), let to = s.account(toAccountId) else {
-                return "Money moves between your own accounts. Paying a card or a loan, or money lent and paid back, counts here too."
+                return "A transfer is money between your own accounts. Paying a card or loan, or money lent and paid back, counts too."
             }
-            if to.kind.isLiability { return "This pays down \(to.name): your money goes down and so does what you owe, so your net worth stays the same." }
+            if to.kind.isLiability { return "This pays down \(to.name). The amount going towards your debt lowers your money and what you owe equally, so your total after debts stays the same. Interest and fees count as spending." }
             if from.kind.isLiability { return "This borrows from \(from.name): your money goes up and so does what you owe." }
-            if from.spendable && !to.spendable { return "Safe to Spend goes down, because \(to.name) isn't counted as spendable. Your total stays the same." }
-            if !from.spendable && to.spendable { return "Safe to Spend goes up, because \(to.name) is spendable. Your total stays the same." }
-            return "Money moves between your own accounts. Your total and Safe to Spend stay the same."
+            if from.spendable && !to.spendable { return "Safe to spend goes down, because \(to.name) isn't counted as spendable. Your total stays the same." }
+            if !from.spendable && to.spendable { return "Safe to spend goes up, because \(to.name) is spendable. Your total stays the same." }
+            return "Money moves between your own accounts. Your total and Safe to spend stay the same."
         }
 
         // MARK: Loading and suggestions
@@ -518,7 +523,7 @@ extension Redesign {
                                  occurrenceId: paysBill ? candidate?.occurrence.id : (editing?.occurrenceId), key: key)
             do { _ = try form.checkedAmount() } catch { problem = error.localizedDescription; return }
             if splitting && !friendPaid, let mine = myShare, !mine.isPositive {
-                problem = "Others' shares must add up to less than the total. To lend all of it, use I lent someone money."; return
+                problem = "Others' shares must be less than the total. To lend it all, use I lent someone money."; return
             }
             guard !saving else { return }
             do { form.shares = try resolvedShares() } catch { problem = error.localizedDescription; return }
@@ -544,7 +549,9 @@ extension Redesign {
         }
 
         private func delete(_ record: EntryRecord) {
-            problem = app.attempt("Transaction deleted.") { try app.store.void(record.id) }
+            problem = app.attempt("Item deleted.", undo: { [store = app.store] in try store.restore(record.id) }) {
+                try app.store.void(record.id)
+            }
         }
     }
 }
@@ -559,6 +566,7 @@ extension Redesign {
         @State private var askingName = false
         @State private var personName = ""
         @State private var confirmDelete = false
+        @State private var confirmRestore = false
 
         var body: some View {
             let record = app.entry(t.id)
@@ -566,7 +574,7 @@ extension Redesign {
                 IconBox(app.icon(of: t))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(app.name(of: t)).rdText(.cardTitle).strikethrough(t.voided)
-                    Text(t.voided ? "Deleted" : t.typeName + (t.source.map { " · from \($0)" } ?? "")).rdText(.detail).foregroundStyle(Theme.muted)
+                    Text(t.voided ? (t.removal?.tag ?? "Deleted") : t.typeName + (t.source.map { " · from \($0)" } ?? "")).rdText(.detail).foregroundStyle(Theme.muted)
                 }
             }
             Text(private: (t.flow == .in ? "+" : t.flow == .out ? "−" : "") + app.money(t.amount))
@@ -634,22 +642,14 @@ extension Redesign {
             Text("Note").rdText(.detail).foregroundStyle(Theme.muted).padding(.top, 24).padding(.bottom, 4)
             Text(app.note(of: t)).rdText(.body).padding(.bottom, 24)
 
-            if let record, t.voided {
-                Button("Restore") {
-                    problem = app.attempt("Restored.", closing: false, undo: { try app.store.void(record.id) }) {
-                        try app.store.restore(record.id)
-                    }
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .accessibilityIdentifier("restoreEntry")
-            }
+            if let record, t.voided { removed(record) }
             if let record, !t.voided {
                 VStack(spacing: 12) {
                     if record.kind == .transfer, record.source != nil, let was = record.replacesId,
                        app.store.entryRecord(was)?.status == .void {
-                        Button("Not a move between my accounts") {
+                        Button(unpairTitle(record)) {
                             var halves: [UUID] = []
-                            problem = app.attempt("Back to the two entries it was made from.",
+                            problem = app.attempt("Back to the two items it was made from.",
                                                   undo: { try app.store.repairTransfer(record.id, halves: halves) }) {
                                 halves = try app.store.unpairTransfer(record.id)
                             }
@@ -664,15 +664,96 @@ extension Redesign {
                     more(record)
                     Button { confirmDelete = true } label: { Text("Delete").foregroundStyle(Theme.destructive) }
                         .buttonStyle(QuietButtonStyle())
-                        .confirmationDialog("Delete this transaction?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                            Button("Delete", role: .destructive) {
-                                problem = app.attempt("Transaction deleted.") { try app.store.void(record.id) }
+                        .confirmationDialog("Delete this item?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                            // Saved twice? Joining keeps the details of both and counts it once
+                            let own = record.lines.first { app.record($0.accountId).map { $0.kind.isBalanceSheet && $0.kind != .lent } ?? false }?.accountId
+                            ForEach(app.store.mergeCandidates(for: record)) { other in
+                                Button("Same as \(twinLabel(other, own: own)), join them") { join(record, with: other, own: own) }
                             }
-                        } message: { Text("Your balances go back to how they were before it. It stays in the history as deleted.") }
+                            Button("Delete", role: .destructive) {
+                                problem = app.attempt("Item deleted.", undo: { [store = app.store] in try store.restore(record.id) }) {
+                                    try app.store.void(record.id)
+                                }
+                            }
+                        } message: { Text("Your balances go back. You can bring it back from Recently deleted.") }
                 }
             }
             Problem(text: problem).padding(.top, 12)
             if let record { history(record) }
+        }
+
+        /// Why a voided entry no longer counts, what it's counted in now, and a careful way back
+        @ViewBuilder private func removed(_ record: EntryRecord) -> some View {
+            let removal = t.removal ?? .deleted(reason: nil)
+            VStack(alignment: .leading, spacing: 12) {
+                switch removal {
+                case .merged:
+                    Text("This duplicate was combined with the one below. It's counted once, there.").rdText(.detail)
+                case .joinedIntoMove:
+                    Text("This was one side of a move between your accounts. It's counted in the move below.").rdText(.detail)
+                case .changed:
+                    Text("This was changed. The changed one below is what counts.").rdText(.detail)
+                case .reversed:
+                    Text("The bank reversed this charge, so it doesn't count.").rdText(.detail)
+                case .undone:
+                    Text("This change was undone, so the item before it counts again.").rdText(.detail)
+                case .deleted(let reason):
+                    Text("Deleted. Your balances don't count it.").rdText(.detail)
+                    if let reason, !reason.isEmpty, !app.hidesDetails {
+                        Text(private: "Reason: \(reason)").rdText(.caption).foregroundStyle(Theme.muted)
+                    }
+                }
+                if let linked = removal.linked {
+                    if let other = app.transaction(linked) {
+                        TransactionRow(t: other, showsAccount: true).rdPanel(padding: 10)
+                            .accessibilityIdentifier("linkedEntry")
+                    } else {
+                        Text("The one it was counted in has been deleted since.").rdText(.caption).foregroundStyle(Theme.muted)
+                    }
+                }
+                switch removal {
+                case .deleted, .reversed:
+                    Button("Restore") { confirmRestore = true }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .accessibilityIdentifier("restoreEntry")
+                case .merged:
+                    Button("These were two payments") { confirmRestore = true }
+                        .buttonStyle(QuietButtonStyle())
+                        .accessibilityIdentifier("restoreEntry")
+                case .joinedIntoMove:
+                    Text("If it wasn't a move, open the move and tap Not a move between my accounts.")
+                        .rdText(.caption).foregroundStyle(Theme.muted)
+                case .changed, .undone:
+                    EmptyView()
+                }
+            }
+            .padding(.bottom, 24)
+            .confirmationDialog(restoreTitle(removal), isPresented: $confirmRestore, titleVisibility: .visible) {
+                Button(removal.tag == "Merged" ? "Count both" : "Restore") {
+                    problem = app.attempt("Restored.", closing: false, undo: { try app.store.void(record.id) }) {
+                        try app.store.restore(record.id)
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(removal.tag == "Merged"
+                     ? "This payment will count again. Only do this if you really paid twice."
+                     : "It will count in \(app.accountLabel(t.accountId)) again, as it did before.")
+            }
+        }
+
+        private func restoreTitle(_ removal: LedgerStore.Removal) -> String {
+            removal.tag == "Merged" ? "Count this payment twice?" : "Bring this back?"
+        }
+
+        /// What undoing a joined entry means. Money lent to a person isn't a move between your own
+        /// accounts, so the button says whose loan it undoes rather than inviting the wrong tap.
+        private func unpairTitle(_ record: EntryRecord) -> String {
+            guard let line = record.lines.first(where: { app.record($0.accountId)?.kind == .lent }) else {
+                return "Not a move between my accounts"
+            }
+            let name = app.accountLabel(line.accountId)
+            return line.minorUnits > 0 ? "Not money lent to \(name)" : "Not money from \(name)"
         }
 
         private func edit(_ record: EntryRecord) {
@@ -688,14 +769,15 @@ extension Redesign {
 
         private func review(_ record: EntryRecord) -> some View {
             return VStack(alignment: .leading, spacing: 10) {
-                Text("Check this entry").rdText(.detailStrong)
+                Text("Check this item").rdText(.detailStrong)
                 if let reason = record.reviewReason { Text(reason).rdText(.detail) }
                 if let other = app.store.captureTraces(forEntry: record.id).compactMap(\.maybeSameAs).first,
                    app.store.entryRecord(other)?.status == .posted {
                     HStack(spacing: 12) {
                         Button("Same payment") {
-                            problem = app.attempt("Joined. It's counted once.", undo: { try app.store.restore(record.id) }) {
-                                try CaptureService.confirmSame(record.id, as: other, in: app.store)
+                            var merged: LedgerStore.Merge?
+                            problem = app.attempt("Joined. It's counted once.", undo: { [store = app.store] in if let merged { try store.undoMerge(merged) } }) {
+                                merged = try CaptureService.confirmSame(record.id, as: other, in: app.store)
                             }
                         }
                         .buttonStyle(QuietButtonStyle())
@@ -774,7 +856,7 @@ extension Redesign {
                     ForEach(traces) { trace in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(trace.date.formatted(date: .abbreviated, time: .shortened)).rdText(.caption).foregroundStyle(Theme.muted)
-                            Text(private: hidden ? "Hidden in Privacy Mode." : trace.steps.first { $0.title == CaptureTrace.readTitle }?.detail ?? "")
+                            Text(private: hidden ? "Amounts hidden." : trace.steps.first { $0.title == CaptureTrace.readTitle }?.detail ?? "")
                                 .rdText(.detail).fixedSize(horizontal: false, vertical: true)
                             if trace.joined == true {
                                 Button("This was a separate payment") { separate(trace) }
@@ -819,28 +901,43 @@ extension Redesign {
             }
         }
 
-        /// What else an entry could really have been
+        /// What else an entry could really have been. Every choice can be undone from the message that follows.
         @ViewBuilder private func more(_ record: EntryRecord) -> some View {
             let s = app.snapshot
             let throughOwn = record.lines.contains { app.record($0.accountId).map { $0.kind.isBalanceSheet && $0.kind != .lent } ?? false }
             let people = s.accounts.filter { $0.kind == .lent && !$0.archived }
-            let couldPayDebt = (record.kind == .expense || app.store.isMoveBetweenOwnMoney(record)) && !s.debts.isEmpty
-                && record.lines.contains { app.record($0.accountId)?.kind.isAsset == true }
+            // Money in counts: a bank saying it "received" your loan payment means it left your account
+            let couldPayDebt = (record.kind == .expense || record.kind == .income || app.store.isMoveBetweenOwnMoney(record))
+                && !s.debts.isEmpty && record.lines.contains { app.record($0.accountId)?.kind.isAsset == true }
             let peopleOwed = app.store.canRecordAsPayBack(record) ? app.lent.filter { $0.youOwe && !$0.archived } : []
             let couldLend = throughOwn && (record.kind == .expense || record.kind == .income)
             let couldSplit = throughOwn && record.kind == .expense
+            let couldFlip = app.store.canFlip(record)
+            let plain = app.store.plainChoices(record)
             let own = record.lines.first { app.record($0.accountId).map { $0.kind.isBalanceSheet && $0.kind != .lent } ?? false }?.accountId
             // Cards and loans have their own payment choice below, with interest
             let otherAccounts = s.accounts.filter { $0.kind.isAsset && $0.kind != .lent && $0.id != own }
-            if couldPayDebt || couldLend || !peopleOwed.isEmpty {
+            let twins = app.store.mergeCandidates(for: record)
+            if couldPayDebt || couldLend || couldFlip || !plain.isEmpty || !peopleOwed.isEmpty || !twins.isEmpty {
                 Menu {
+                    if !twins.isEmpty {
+                        Section("It's already here, the same as") {
+                            ForEach(twins) { other in
+                                Button(twinLabel(other, own: own)) { join(record, with: other, own: own) }
+                            }
+                        }
+                    }
+                    if couldFlip {
+                        Button(record.kind == .income ? "Money went out, not in" : "Money came in, not out") {
+                            change(record, to: .flip, own: own)
+                        }
+                    }
                     if !peopleOwed.isEmpty {
                         Section("I paid back") {
                             ForEach(peopleOwed) { p in
                                 Button(app.accountLabel(p.id)) {
-                                    problem = app.attempt("Recorded as a payment to \(app.accountLabel(p.id)).") {
-                                        try app.store.recordAsPayBack(record.id, person: p.id)
-                                    }
+                                    change(record, to: .payBack(person: p.id), own: own,
+                                           done: "Saved as a payment to \(app.accountLabel(p.id)).")
                                 }
                             }
                         }
@@ -862,12 +959,20 @@ extension Redesign {
                         Section(record.kind == .expense ? "I lent all of it to" : "It came from a person") {
                             ForEach(people) { p in
                                 Button(app.accountLabel(p.id)) {
-                                    problem = app.attempt(record.kind == .expense ? "Recorded as money lent." : "Recorded as money from \(app.accountLabel(p.id)).") {
-                                        try app.store.recordAsLending(record.id, person: p.id)
-                                    }
+                                    change(record, to: .lending(person: p.id), own: own,
+                                           done: record.kind == .expense ? "Saved as money lent." : "Saved as money from \(app.accountLabel(p.id)).")
                                 }
                             }
                             Button("Someone new…") { askingName = true }
+                        }
+                    }
+                    if !plain.isEmpty {
+                        Section("It was only") {
+                            ForEach(plain, id: \.account) { choice in
+                                Button(choice.income ? "Money into \(app.accountLabel(choice.account))" : "Money out of \(app.accountLabel(choice.account))") {
+                                    change(record, to: .plain(keeping: choice.account), own: choice.account)
+                                }
+                            }
                         }
                     }
                 } label: {
@@ -884,26 +989,66 @@ extension Redesign {
                         let name = personName.trimmingCharacters(in: .whitespaces)
                         personName = ""
                         guard !name.isEmpty else { return }
-                        problem = app.attempt(record.kind == .expense ? "Recorded as money lent to \(name)." : "Recorded as money from \(name).") {
+                        var id: UUID?
+                        problem = app.attempt(undo: { [store = app.store] in if let id { try store.undoChange(id) } },
+                                              saying: { (record.kind == .expense ? "Saved as money lent to \(name)." : "Saved as money from \(name).") + now(own) }) {
                             let person = try app.store.lentAccount(named: name)
-                            try app.store.recordAsLending(record.id, person: person.id)
+                            id = try app.store.change(record.id, to: .lending(person: person.id))
                         }
                     }
                 }
             }
         }
 
+        /// Saves what the entry really was, says how the account stands now, and offers Undo
+        private func change(_ record: EntryRecord, to change: LedgerStore.EntryChange, own: UUID?, done: String? = nil,
+                            alsoRestore: [UUID] = []) {
+            var id: UUID?
+            let message: () -> String = {
+                guard let id, let fresh = app.store.entryRecord(id) else { return done ?? "Changed." }
+                let said = done ?? (fresh.kind == .income ? "Changed to money in." : fresh.kind == .expense ? "Changed to money out." : "Changed.")
+                return said + now(own)
+            }
+            problem = app.attempt(undo: { [store = app.store] in if let id { try store.undoChange(id, alsoRestore: alsoRestore) } },
+                                  saying: message) {
+                id = try app.store.change(record.id, to: change)
+            }
+        }
+
+        /// "Salary · 24 Nov", with the account when it's another one
+        private func twinLabel(_ other: EntryRecord, own: UUID?) -> String {
+            let theirs = other.lines.first { app.record($0.accountId).map { $0.kind.isBalanceSheet && $0.kind != .lent } ?? false }?.accountId
+            let day = other.date.formatted(.dateTime.day().month(.abbreviated))
+            let place = theirs != nil && theirs != own ? " · \(app.accountLabel(theirs!))" : ""
+            return "\(other.memo.isEmpty ? "No name" : other.memo) · \(day)\(place)"
+        }
+
+        /// The same payment saved twice: joined into one, counted once, with Undo
+        private func join(_ record: EntryRecord, with other: EntryRecord, own: UUID?) {
+            var merged: LedgerStore.Merge?
+            problem = app.attempt(undo: { [store = app.store] in if let merged { try store.undoMerge(merged) } },
+                                  saying: { "Joined. It's counted once." + now(own) }) {
+                merged = try app.store.merge(record.id, into: other.id)
+            }
+        }
+
+        /// " ADCB CURRENT is now AED 6,629.98."
+        private func now(_ account: UUID?) -> String {
+            guard let account, app.record(account) != nil else { return "" }
+            return " \(app.accountLabel(account)) is now \(app.money(app.snapshot.balance(account)))."
+        }
+
         private func moveBetweenOwn(_ record: EntryRecord, other: LedgerAccountRecord) {
             let name = app.accountLabel(other.id)
             let twin = app.store.transferTwin(of: record, in: other.id)
             let lookalike = twin == nil && !app.store.possibleTransferTwins(of: record, in: other.id).isEmpty
-            let moved = "Recorded as a transfer \(record.kind == .expense ? "to" : "from") \(name)."
+            let moved = "Saved as a transfer \(record.kind == .expense ? "to" : "from") \(name)."
             let done = twin != nil
-                ? moved + " The matching entry in \(name) was the same money, so it was removed."
+                ? moved + " The matching item in \(name) was the same money, so it was removed."
                 : lookalike
-                    ? moved + " \(name) has another entry of the same amount. It was kept; if it was this same money, delete it."
+                    ? moved + " \(name) has another item of the same amount. If it's the same money, join them."
                     : moved
-            problem = app.attempt(done) { try app.store.recordAsTransfer(record.id, other: other.id) }
+            change(record, to: .transfer(other: other.id), own: nil, done: done, alsoRestore: twin.map { [$0.id] } ?? [])
         }
 
         private func history(_ record: EntryRecord) -> some View {
@@ -934,7 +1079,7 @@ extension Redesign {
 
         var body: some View {
             let waiting = app.transactions.filter(\.needsReview)
-            Text("Saved from Apple Pay, a bank message or Siri. Open one to fix it, or confirm they all look right.")
+            Text("Added from Apple Pay, bank messages or Siri. Check that each one looks right.")
                 .rdText(.body).foregroundStyle(Theme.muted).padding(.bottom, 16)
             if waiting.isEmpty {
                 EmptyNote(text: "All checked. Nothing waiting.")
@@ -957,7 +1102,7 @@ extension Redesign {
 
         var body: some View {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Choose the card or loan it paid. It's recorded again as a payment, with the interest split off, and the original entry is replaced.")
+                Text("Choose the card or loan it paid. It's saved again as a payment with the interest split off, and replaces the original, so nothing is counted twice.")
                     .rdText(.body).foregroundStyle(Theme.muted)
                 AccountChoice(label: "Paid", selection: $debtId, accounts: app.cards + app.loans)
                 if let debtId, let debt = app.record(debtId) {

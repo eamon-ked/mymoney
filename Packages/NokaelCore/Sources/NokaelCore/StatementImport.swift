@@ -36,16 +36,38 @@ public enum ImportError: Error, Equatable, LocalizedError {
 public struct StatementRow: Hashable, Sendable, Identifiable {
     /// Position in the file, from 1 after the header
     public let id: Int
-    public let date: Date
+    public var date: Date
     public let description: String
-    public let amount: Money
+    public var amount: Money
+    /// What the running balance says about this row
+    public var verdict: RowVerdict = .unverified
+    /// A cell the app couldn't read. Its date or amount is then only a suggestion for the person to check:
+    /// the row before's date, or the balance's move
+    public var problem: RowProblem? = nil
+    /// The balance the statement printed after this row, to check the row again once it's fixed
+    public var balance: Money? = nil
 
-    public init(id: Int, date: Date, description: String, amount: Money) {
+    public init(id: Int, date: Date, description: String, amount: Money,
+                verdict: RowVerdict = .unverified, problem: RowProblem? = nil, balance: Money? = nil) {
         self.id = id
         self.date = date
         self.description = description
         self.amount = amount
+        self.verdict = verdict
+        self.problem = problem
+        self.balance = balance
     }
+
+    /// Safe to import without the person looking: nothing unread, and the balance doesn't disagree
+    public var needsALook: Bool {
+        problem != nil || ![.verified, .unverified].contains(verdict)
+    }
+}
+
+/// A cell of a statement row the app couldn't read, and what it said
+public enum RowProblem: Hashable, Sendable {
+    case date(String)
+    case amount(String)
 }
 
 /// Something already recorded that touches the account, for matching
@@ -291,8 +313,13 @@ public enum StatementImport {
     /// When day-first and month-first both read every date ("03/04/2026"), the one that keeps the rows
     /// in date order wins, then the one whose dates lie closest together: a statement covers weeks, not
     /// months scattered across the year. Day-first when nothing tells them apart.
-    static func dateFormat(for texts: [String], calendar: Calendar) -> DateFormatter? {
-        let fits = dateFormats.map { formatter($0, calendar: calendar) }.filter { f in texts.allSatisfy { parse($0, with: f) != nil } }
+    /// A few dates misread (a scanned page, a value date stuck to the date) don't decide it: the format that
+    /// reads the most dates wins, as long as it reads at least `share` of them.
+    static func dateFormat(for texts: [String], calendar: Calendar, share: Double = 1) -> DateFormatter? {
+        let counted = dateFormats.map { formatter($0, calendar: calendar) }.map { f in (f, texts.filter { parse($0, with: f) != nil }.count) }
+        let most = counted.map(\.1).max() ?? 0
+        guard most > 0, Double(most) >= Double(texts.count) * share else { return nil }
+        let fits = counted.filter { $0.1 == most }.map(\.0)
         guard fits.count > 1 else { return fits.first }
         func rank(_ f: DateFormatter) -> (Int, Double) {
             let days = texts.compactMap { parse($0, with: f) }
@@ -318,6 +345,14 @@ public enum StatementImport {
     }
 
     static func parse(_ text: String, with f: DateFormatter) -> Date? {
+        guard let d = readDate(text, with: f) else { return nil }
+        // A year like "202" or "0025" is a misread, not a date: statements are from this era
+        let year = f.calendar.component(.year, from: d)
+        let now = f.calendar.component(.year, from: Date())
+        return (1970...now + 1).contains(year) ? d : nil
+    }
+
+    private static func readDate(_ text: String, with f: DateFormatter) -> Date? {
         if let d = f.date(from: text) { return d }
         // Some banks add a time: "25/10/2026 14:03" or "2026-10-25T14:03:00"
         if let time = text.range(of: #"[ T]\d{1,2}:\d{2}"#, options: .regularExpression),
@@ -387,28 +422,106 @@ public enum StatementImport {
         guard let found = resolve(rows, chosen: chosen, currency: currency, calendar: calendar),
               let dateColumn = found.columns.date, let descriptionColumn = found.columns.description else { throw ImportError.unrecognisedColumns }
         let (headerIndex, cols) = (found.header, found.columns)
-        let body = Array(rows.dropFirst(headerIndex + 1)).filter { $0.count > dateColumn && !$0[dateColumn].isEmpty }
+        let body = payments(rows.dropFirst(headerIndex + 1), dateColumn: dateColumn, cols: cols, currency: currency)
         guard !body.isEmpty else { throw ImportError.empty }
 
-        guard let f = dateFormat(for: body.map { $0[dateColumn] }, calendar: calendar) else {
+        // A few rows the app can't read go to the person to fix; more than that, and the file isn't understood
+        let allowed = Int(Double(body.count) * unreadableShare)
+        func firstUnreadableDate() -> ImportError {
             let bad = body.first { r in dateFormats.allSatisfy { parse(r[dateColumn], with: formatter($0, calendar: calendar)) == nil } }
-            throw ImportError.unreadableDate(row: 1 + (bad.flatMap { b in body.firstIndex(of: b) } ?? 0), text: bad?[dateColumn] ?? "")
+            return ImportError.unreadableDate(row: 1 + (bad.flatMap { b in body.firstIndex(of: b) } ?? 0), text: bad?[dateColumn] ?? "")
+        }
+        guard let f = dateFormat(for: body.map { $0[dateColumn] }, calendar: calendar, share: 1 - unreadableShare) else {
+            throw firstUnreadableDate()
+        }
+        let days = plausible(body.map { parse($0[dateColumn], with: f) })
+        let values = rowValues(body, cols: cols, currency: currency)
+
+        // The running balance's word on each row, and its move for rows whose amount can't be read
+        let balance = cols.balance.map { b in body.map { b < $0.count ? amount($0[b], currency: currency)?.minorUnits : nil } }
+        let verdicts = balance.map { balanceFit($0, moved: { values[$0]?.minorUnits }, magnitude: false).verdicts } ?? []
+        let known = days.compactMap { $0 }
+        let newestFirst = (known.first ?? .distantPast) > (known.last ?? .distantPast)
+        func balanceMove(_ n: Int) -> Money? {
+            let before = newestFirst ? n + 1 : n - 1
+            guard let balance, balance.indices.contains(before), let now = balance[n], let then = balance[before] else { return nil }
+            return Money(minorUnits: now - then, currency: currency)
         }
 
         var out: [StatementRow] = []
-        let values = rowValues(body, cols: cols, currency: currency)
+        var firstProblem: ImportError?
+        var problems = 0
         for (n, r) in body.enumerated() {
             func field(_ i: Int?) -> String { i.flatMap { $0 < r.count ? r[$0] : nil } ?? "" }
-            guard let value = values[n] else {
+            var problem: RowProblem?
+            var value = values[n]
+            if value == nil {
                 let bad = [cols.amount, cols.debit, cols.credit].map(field).first { !$0.isEmpty && amount($0, currency: currency) == nil }
-                throw ImportError.unreadableAmount(row: n + 1, text: bad ?? field(cols.amount))
+                    ?? field(cols.amount)
+                problem = .amount(bad)
+                firstProblem = firstProblem ?? .unreadableAmount(row: n + 1, text: bad)
+                value = balanceMove(n) ?? .zero(currency)
             }
-            guard !value.isZero, let day = parse(r[dateColumn], with: f) else { continue }
+            guard let value, !(value.isZero && problem == nil) else { continue }
+            var day = days[n]
+            if day == nil {
+                problem = problem ?? .date(r[dateColumn])
+                if firstProblem == nil { firstProblem = .unreadableDate(row: n + 1, text: r[dateColumn]) }
+                // The row before's date, as a suggestion
+                day = days[..<n].last { $0 != nil } ?? days[(n + 1)...].first { $0 != nil } ?? nil
+            }
+            guard let day else { continue }
+            if problem != nil { problems += 1 }
             let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: day) ?? day
             out.append(StatementRow(id: n + 1, date: noon, description: field(descriptionColumn),
-                                    amount: flipSigns ? -value : value))
+                                    amount: flipSigns ? -value : value,
+                                    verdict: n < verdicts.count ? verdicts[n] : .unverified, problem: problem,
+                                    balance: balance?[n].map { Money(minorUnits: $0, currency: currency) }))
         }
+        if problems > allowed, let firstProblem { throw firstProblem }
         return out.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
+    }
+
+    /// The rows that can be payments. Not one: a row with no date; a "Balance carried forward 11.50" line
+    /// with nothing in any money column; a heading the bank repeats on each page, in any language (no
+    /// digits in its date and no amount anywhere). A row with an amount always comes through, even when
+    /// its date or amount can't be read, so the person sees it.
+    static func payments(_ rows: ArraySlice<[String]>, dateColumn: Int, cols: StatementColumns, currency: String) -> [[String]] {
+        let money = [cols.amount, cols.debit, cols.credit].compactMap { $0 }
+        return rows.filter { r in
+            guard r.count > dateColumn, !r[dateColumn].isEmpty else { return false }
+            let cells = money.map { $0 < r.count ? r[$0].trimmingCharacters(in: .whitespaces) : "" }
+            if !money.isEmpty, cells.allSatisfy(\.isEmpty) { return false }
+            return r[dateColumn].contains(where: \.isNumber) || cells.contains { amount($0, currency: currency) != nil }
+        }
+    }
+
+    /// The balance's verdicts again, after the person fixed some rows. Rows still unread don't count;
+    /// `flipSigns` undoes the sign flip of a card statement, as its balance moves with the file's own signs.
+    public static func recheck(_ rows: [StatementRow], flipSigns: Bool = false) -> [StatementRow] {
+        let order = rows.sorted { $0.id < $1.id }
+        guard order.contains(where: { $0.balance != nil }) else { return rows }
+        let fit = balanceFit(order.map { $0.balance?.minorUnits }, moved: { i in
+            order[i].problem == nil ? (flipSigns ? -order[i].amount : order[i].amount).minorUnits : nil
+        }, magnitude: false)
+        let verdicts = Dictionary(uniqueKeysWithValues: zip(order.map(\.id), fit.verdicts))
+        return rows.map { row in
+            var r = row
+            r.verdict = verdicts[row.id] ?? .unverified
+            return r
+        }
+    }
+
+    /// The most rows that may be unreadable before the whole file counts as not understood
+    static let unreadableShare = 0.2
+
+    /// Dates, with any far from the rest dropped: a statement covers weeks or months, so a date over
+    /// 400 days from the middle one is a misread ("2016" for "2026")
+    static func plausible(_ days: [Date?]) -> [Date?] {
+        let known = days.compactMap { $0 }.sorted()
+        guard !known.isEmpty else { return days }
+        let middle = known[known.count / 2]
+        return days.map { d in d.flatMap { abs($0.timeIntervalSince(middle)) <= 400 * 86_400 ? $0 : nil } }
     }
 
     /// A row's amount from the account's point of view: one amount column, or credit minus debit
@@ -434,8 +547,8 @@ public enum StatementImport {
         let rows = csvRows(text)
         guard let found = resolve(rows, chosen: chosen, currency: currency, calendar: calendar), let dateColumn = found.columns.date else { return nil }
         let (headerIndex, cols) = (found.header, found.columns)
-        let body = Array(rows.dropFirst(headerIndex + 1)).filter { $0.count > dateColumn && !$0[dateColumn].isEmpty }
-        guard let f = dateFormat(for: body.map { $0[dateColumn] }, calendar: calendar) else { return nil }
+        let body = payments(rows.dropFirst(headerIndex + 1), dateColumn: dateColumn, cols: cols, currency: currency)
+        guard let f = dateFormat(for: body.map { $0[dateColumn] }, calendar: calendar, share: 1 - unreadableShare) else { return nil }
         // Oldest first, keeping the file's order within a day
         let values = rowValues(body, cols: cols, currency: currency)
         var dated = body.indices.compactMap { i in parse(body[i][dateColumn], with: f).map { (day: $0, row: body[i], value: values[i]) } }

@@ -68,15 +68,19 @@ extension Redesign {
     struct PasteBankMessage: View {
         @Environment(AppModel.self) private var app
         @State private var reading = false
+        @Environment(\.dynamicTypeSize) private var typeSize
 
         var body: some View {
-            HStack(spacing: 10) {
-                    Image(systemName: "text.bubble").foregroundStyle(Theme.primary)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Have a bank message?").rdText(.detailStrong)
-                        Text("Copy it, then paste it here.").rdText(.caption).foregroundStyle(Theme.muted)
+            // At the largest text sizes the paste button goes under the words, so they keep their width
+            (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "text.bubble").foregroundStyle(Theme.primary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Have a bank message?").rdText(.detailStrong)
+                            Text("Copy it, then paste it here.").rdText(.caption).foregroundStyle(Theme.muted)
+                        }
                     }
-                    Spacer(minLength: 4)
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
                     if reading {
                         ProgressView()
                     } else {
@@ -90,6 +94,7 @@ extension Redesign {
                         .accessibilityIdentifier("pasteBankMessage")
                     }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.border))

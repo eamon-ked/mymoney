@@ -27,6 +27,7 @@ extension Redesign {
             let entries = s.entries(in: category.id, month: app.month)
             let spending = entries.compactMap { app.transaction($0.id) }.filter { only == nil || only!.ids.contains($0.id) }
             let pinned = app.store.settings.pinnedCategoryIds.contains(category.id)
+            let hasBudget = category.allocated != 0 || category.carriedIn != 0 || category.fromBills != 0
 
             VStack(alignment: .leading, spacing: 0) {
                 Text(app.monthStart.formatted(.dateTime.month(.wide).year())).rdText(.caption).foregroundStyle(Theme.muted)
@@ -35,9 +36,14 @@ extension Redesign {
                     Text(private: "/ \(app.number(category.budget))").rdText(.caption).foregroundStyle(Theme.muted)
                 }
                 .padding(.top, 12).padding(.bottom, 20)
-                HStack(spacing: 12) { ProgressBar(value: share); Text(private: app.percent(share)).rdText(.caption).monospacedDigit() }
-                Text(private: category.remaining < 0 ? "\(app.money(-category.remaining)) over budget" : "\(app.money(category.remaining)) remaining")
-                    .rdText(.caption).foregroundStyle(category.remaining < 0 ? Theme.destructive : Theme.muted).padding(.top, 12)
+                // With no budget there's nothing to be over: say so, as the list does, rather than "0%" and "over budget"
+                if hasBudget {
+                    HStack(spacing: 12) { ProgressBar(value: share); Text(private: app.percent(share)).rdText(.caption).monospacedDigit() }
+                    Text(private: category.remaining < 0 ? "\(app.money(-category.remaining)) over budget" : "\(app.money(category.remaining)) remaining")
+                        .rdText(.caption).foregroundStyle(category.remaining < 0 ? Theme.destructive : Theme.muted).padding(.top, 12)
+                } else {
+                    Text("No budget set. Type one below.").rdText(.caption).foregroundStyle(Theme.destructive)
+                }
             }
             .rdPanel(padding: 20)
 
@@ -76,10 +82,12 @@ extension Redesign {
                 DetailCard {
                     if category.fromBills != 0 { DetailRow(label: "Added for bills", value: app.money(category.fromBills)) }
                     if category.carriedIn > 0 { DetailRow(label: "Carried from last month", value: app.money(category.carriedIn)) }
-                    if category.carriedIn < 0 { DetailRow(label: "Overspent last month", value: app.money(-category.carriedIn)) }
+                    if category.carriedIn < 0 { DetailRow(label: "Over budget last month", value: app.money(-category.carriedIn)) }
                     DetailRow(label: "Spent", value: app.money(category.spent))
                     if category.unpaidBills > 0 { DetailRow(label: "Bills not yet paid", value: app.money(category.unpaidBills)) }
-                    DetailRow(label: category.remaining < 0 ? "Over budget by" : "Left", value: app.money(abs(category.remaining)))
+                    if hasBudget {
+                        DetailRow(label: category.remaining < 0 ? "Over budget by" : "Left", value: app.money(abs(category.remaining)))
+                    }
                 }
                 .padding(.top, 12)
                 Button { app.open(.moveMoney(category.id)) } label: { Label("Move money from another category", systemImage: "arrow.left.arrow.right") }
@@ -101,7 +109,7 @@ extension Redesign {
                     .rdText(.label).foregroundStyle(Theme.primary).frame(maxWidth: .infinity, minHeight: 44)
             }
             .padding(.top, 24)
-            Redesign.footnote("Your monthly plan is separate from available cash. Bills in this category are included in it, never counted twice.")
+            Redesign.footnote("Your budget is a plan, not money set aside. Bills in this category are included and aren't counted twice.")
                 .padding(.top, 12).padding(.horizontal, 4)
             .onAppear { allocation = app.editable(category.allocated) }
         }
@@ -400,7 +408,7 @@ extension Redesign {
                     .rdText(.label).foregroundStyle(Theme.primary).frame(maxWidth: .infinity, minHeight: 44)
             }
             .padding(.top, 24)
-            Redesign.footnote("The money stays in \(app.accountLabel(goal.accountId)). A goal only marks it, so it won't count towards Safe to spend. On payday, tap I got my salary to add to it.").padding(.top, 12)
+            Redesign.footnote("The money stays in \(app.accountLabel(goal.accountId)). It won't count in Safe to spend. On payday, tap I got my salary to add to it.").padding(.top, 12)
         }
     }
 
@@ -423,7 +431,7 @@ extension Redesign {
             let kept = accountId.map { app.accountLabel($0) } ?? "the account"
             VStack(alignment: .leading, spacing: 16) {
                 if hasTarget {
-                    Text("A goal marks money that is already in your account, so it won't count towards Safe to spend. You add to it each payday.")
+                    Text("A goal marks money already in your account. It won't count in Safe to spend.")
                         .rdText(.body).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 Field(label: hasTarget ? "What are you saving for?" : "Name") {
@@ -431,13 +439,13 @@ extension Redesign {
                 }
                 AccountChoice(label: "Which account is the money in?", selection: $accountId, accounts: app.moneyAccounts)
                 if editing == nil, let accountId {
-                    Text(private: "\(app.accountLabel(accountId)) has \(app.money(Money.max(app.snapshot.freeToSetAside(in: accountId), .zero(app.currency)))) not put aside yet.")
+                    Text(private: "\(app.accountLabel(accountId)) has \(app.money(Money.max(app.snapshot.freeToSetAside(in: accountId), .zero(app.currency)))) not set aside yet.")
                         .rdText(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
-                AmountBox(label: hasTarget ? "How much is already there for this? In \(app.currency)" : "Amount to put aside, in \(app.currency)", text: $amount,
+                AmountBox(label: hasTarget ? "How much is already there for this? In \(app.currency)" : "Amount to set aside, in \(app.currency)", text: $amount,
                           autofocus: false, identifier: "goalSaved")
                 if hasTarget {
-                    Text("You can only put aside money that is already in \(kept). Nothing moves. Leave it empty to start from zero.")
+                    Text("It must already be in \(kept). Nothing moves. Leave empty to start at zero.")
                         .rdText(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 ToggleRow(title: "Saving towards a target", isOn: $hasTarget)
@@ -446,7 +454,7 @@ extension Redesign {
                     ToggleRow(title: "By a date", detail: "Then the app shows how much to save each payday.", isOn: $hasDate)
                     if hasDate { Field(label: "By when?") { DatePicker("", selection: $date, in: Date()..., displayedComponents: .date).labelsHidden() } }
                 } else {
-                    Redesign.footnote("The money stays in your account. It won't count towards Safe to spend. You can only put aside money that is already in this account.")
+                    Redesign.footnote("The money stays in your account. It won't count in Safe to spend.")
                 }
                 Problem(text: problem)
                 Button("Save", action: save).buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("saveGoal")
@@ -494,7 +502,7 @@ extension Redesign {
             guard !title.isEmpty else { problem = "Give it a name."; return }
             let reserve = Reserve(id: editing?.id ?? UUID(), name: title, amount: value, accountId: accountId, target: goalTarget,
                                   targetDate: hasTarget && hasDate ? app.snapshot.endOfDay(date) : nil)
-            problem = app.attempt(hasTarget ? "Goal saved." : "Money put aside.") { try app.store.saveReserve(reserve) }
+            problem = app.attempt(hasTarget ? "Goal saved." : "Saved.") { try app.store.saveReserve(reserve) }
         }
     }
 
@@ -528,12 +536,12 @@ extension Redesign {
                         VStack(spacing: 0) {
                             whereChoice(false, "The money is already in \(app.accountLabel(goal.accountId))", "Nothing moves. It is marked for this goal.")
                             Redesign.hairline
-                            whereChoice(true, "Move money from another account", "The app records the move into \(app.accountLabel(goal.accountId)).")
+                            whereChoice(true, "Move money from another account", "The app adds a transfer into \(app.accountLabel(goal.accountId)).")
                         }
                         .rdPanel(padding: 0)
                         .accessibilityIdentifier("goalMoneyWhere")
                     }
-                    Redesign.footnote("\(app.accountLabel(goal.accountId)) has \(app.money(Money.max(free, .zero(app.currency)))) not put aside yet\(bills.isPositive ? ". \(app.money(bills)) of bills will come out of it." : ".")")
+                    Redesign.footnote("\(app.accountLabel(goal.accountId)) has \(app.money(Money.max(free, .zero(app.currency)))) not set aside yet\(bills.isPositive ? ". \(app.money(bills)) of bills will come out of it." : ".")")
                     if let entered = app.parse(amount), !move, entered > afterBills {
                         Text(private: "That's more than is free after bills (\(app.money(afterBills))). Those bills could come up short.")
                             .rdText(.caption).foregroundStyle(Theme.warm)

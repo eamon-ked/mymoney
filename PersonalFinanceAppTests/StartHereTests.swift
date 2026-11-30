@@ -111,12 +111,15 @@ struct StartHereTests {
 
     @Test("Help never uses the old hard words, and never promises money can't be spent")
     func plainWordsEverywhereInHelp() {
-        let old = ["commitment", "obligation", "allocate", "give it a job", "buffer", "est.", "needs you",
-                   "check against a statement", "starting amount", "set aside", "you can't spend", "spendable", "outstanding"]
+        // "set aside" left this list with the approved wording of 2026-11 ("money you've set aside")
+        let old = ["commitment", "obligation", "allocate", "give it a job", "buffer", "needs you",
+                   "check against a statement", "starting amount", "you can't spend", "spendable", "outstanding"]
         for topic in AppGuide.topics {
             // Search keywords keep the old words on purpose
             let text = ([topic.title] + topic.steps + [topic.tip, topic.actionTitle].compactMap { $0 }).joined(separator: " ").lowercased()
             for word in old { #expect(!text.contains(word), "\(topic.id) uses \"\(word)\"") }
+            // "est." on its own, not the end of "best." or "latest."
+            #expect(text.range(of: #"\best\."#, options: .regularExpression) == nil, "\(topic.id) uses \"est.\"")
         }
     }
 

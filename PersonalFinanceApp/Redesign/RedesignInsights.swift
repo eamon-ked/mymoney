@@ -23,7 +23,7 @@ extension Redesign {
             VStack(spacing: 8) {
                 IntelligenceMark(size: 64).padding(.bottom, 8)
                 Text("A little more understanding.").rdText(.heading)
-                Text("A clear summary of your recorded finances, with a useful next step.")
+                Text("A clear summary of your money in the app, with a useful next step.")
                     .rdText(.caption).foregroundStyle(Theme.muted).multilineTextAlignment(.center).frame(maxWidth: 280)
             }
             .frame(maxWidth: .infinity)
@@ -74,7 +74,7 @@ extension Redesign {
             if let card = app.cards.first {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Credit isn't cash", systemImage: "creditcard").rdText(.detailStrong)
-                    Redesign.footnote("Your card has \(app.money(card.balance)) still to pay. Credit you could still borrow isn't counted in Safe to spend.")
+                    Redesign.footnote("Your card has \(app.money(card.balance)) to pay. Unused credit isn't money you have, so it isn't in Safe to spend.")
                     Button { app.open(.account(card.id)) } label: {
                         HStack(spacing: 3) { Text("View credit card"); Image(systemName: "chevron.right") }
                             .rdText(.captionStrong).foregroundStyle(Theme.primary)
@@ -84,17 +84,17 @@ extension Redesign {
                 .padding(.top, 12)
             }
 
-            Text(AppleIntelligence.isReady ? "Worked out from what you've recorded. The chat uses Apple Intelligence, privately."
-                 : "Worked out from what you've recorded, on this iPhone.")
+            Text(AppleIntelligence.isReady ? "Worked out from what you've added. The chat uses Apple Intelligence, privately."
+                 : "Worked out from what you've added, on this iPhone.")
                 .rdText(.caption).foregroundStyle(Theme.muted).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 24)
         }
 
         /// Every figure goes through Privacy Mode, so the summary never reads out what the rest of the app hides
         private var summary: Text {
-            if !app.setupComplete { return Text("Add the bank account or cash you spend from, and this will show what you can safely spend.") }
+            if !app.setupComplete { return Text("Add the account or cash you spend from to see what you can spend.") }
             if app.shortfall > 0 {
-                return Text("You have ") + app.amount(app.cash).fontWeight(.semibold) + Text(" in cash and ")
-                    + app.amount(app.reserved).fontWeight(.semibold) + Text(" kept back for bills and payments. You need ")
+                return Text("You have ") + app.amount(app.cash).fontWeight(.semibold) + Text(" and ")
+                    + app.amount(app.reserved).fontWeight(.semibold) + Text(" is for bills and payments. You need ")
                     + app.amount(app.shortfall).fontWeight(.semibold) + Text(" more to pay them all.")
             }
             return Text("Your money covers your bills and payments, leaving ") + app.amount(app.safe).fontWeight(.semibold)
@@ -159,8 +159,8 @@ extension Redesign {
             VStack(alignment: .leading, spacing: 12) {
                 if model.messages.isEmpty {
                     Text(AppleIntelligence.engine(plus: app.isPlus) == .cloud
-                         ? "Answered by Apple's larger model on Private Cloud Compute, from your accounts, budget and bills. Apple uses your data only to answer and doesn't keep it."
-                         : "Answers come from your accounts, budget and bills, worked out privately on this iPhone. Nothing is sent anywhere.")
+                         ? "Answered by Apple's private cloud from your accounts, budget and bills. Apple uses your request only to answer it and doesn't keep it."
+                         : "Answered on this iPhone from your accounts, budget and bills. Nothing is sent.")
                         .rdText(.body).foregroundStyle(Theme.muted)
                     ForEach(suggestions, id: \.self) { s in
                         Button { send(s) } label: {
@@ -176,7 +176,7 @@ extension Redesign {
                         Group {
                             if message.text.isEmpty { ProgressView() }
                             // Answers can quote figures, so they're hidden with the rest in Privacy Mode
-                            else if !message.fromPerson && app.hidesAmounts { Text("Answer hidden in Privacy Mode.") }
+                            else if !message.fromPerson && app.hidesAmounts { Text("Answer hidden.") }
                             else { Text(LocalizedStringKey(message.text)).textSelection(.enabled) }
                         }
                         .rdText(.body)
@@ -243,7 +243,7 @@ extension Redesign {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) { IntelligenceMark(size: 22); Text("What happened this month").rdText(.detailStrong) }
                 if app.hidesAmounts && !text.isEmpty {
-                    Text("Hidden in Privacy Mode.").rdText(.body).foregroundStyle(Theme.muted)
+                    Text("Amounts hidden.").rdText(.body).foregroundStyle(Theme.muted)
                 } else if !text.isEmpty {
                     Text(text).rdText(.body)
                 } else if let error {
@@ -317,7 +317,7 @@ extension Redesign {
                 let left = report.totals.leftOver
                 Text(private: report.totals.income.isPositive
                      ? (left.isNegative ? "\(app.money(left.magnitude)) more than came in" : "You kept \(app.money(left)) of \(app.money(report.totals.income))")
-                     : "No income recorded this month")
+                     : "No income added this month")
                     .rdText(.caption).foregroundStyle(Theme.muted)
             }
             .padding(.vertical, 24).padding(.horizontal, 4)
@@ -329,7 +329,7 @@ extension Redesign {
                                 incomeCategories: income, budget: s.budget, calendar: s.calendar, loanCategories: s.loanCategories)
             if let recap = MonthRecap.from(finished) {
                 ShareMonth(recap: recap, monthName: (BudgetMonth.start(of: recap.month, calendar: s.calendar) ?? s.today)
-                    .formatted(.dateTime.month(.wide)))
+                    .formatted(.dateTime.month(.wide)), isLastMonth: recap.month != key)
                     .padding(.bottom, 16)
             }
 
@@ -363,7 +363,7 @@ extension Redesign {
                 withAnimation(.snappy) { showAll.toggle() }
             }
             .padding(.top, 24)
-            if report.spending.isEmpty { EmptyNote(text: "No spending recorded this month.") }
+            if report.spending.isEmpty { EmptyNote(text: "No spending added this month.") }
             VStack(spacing: 0) {
                 let lines = showAll ? report.spending : Array(report.spending.prefix(5))
                 ForEach(Array(lines.enumerated()), id: \.element.id) { i, line in
@@ -505,7 +505,7 @@ extension Redesign {
                 DetailRow(label: "At the end", value: app.money(f.end))
             }
             Group {
-                if app.hidesCharts || app.hidesAmounts { ChartHidden(height: 180) } else { chart(f) }
+                if app.hidesCharts || app.hidesAmounts { ChartHidden(height: 180) } else { chart(f, days: length) }
             }
             .rdPanel(padding: 14)
             .padding(.top, 16)
@@ -515,7 +515,14 @@ extension Redesign {
                     HStack {
                         Text(day.date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated))).rdText(.detailStrong)
                         Spacer()
-                        Text(private: "Then \(app.money(day.balance))").rdText(.caption).foregroundStyle(day.balance.isNegative ? Theme.destructive : Theme.muted)
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(private: "Then \(app.money(day.balance))").rdText(.caption).foregroundStyle(day.balance.isNegative ? Theme.destructive : Theme.muted)
+                            // Bills go out before pay comes in: say so when that dip is below zero, as the headline does
+                            if day.low.isNegative && !day.balance.isNegative {
+                                Text(private: "Short by \(app.money(day.low.magnitude)) before money comes in")
+                                    .rdText(.caption).foregroundStyle(Theme.destructive)
+                            }
+                        }
                     }
                     .padding(.top, 20).padding(.bottom, 6)
                     VStack(spacing: 0) {
@@ -541,14 +548,28 @@ extension Redesign {
                     .rdPanel(padding: 14)
                 }
             }
-            Redesign.footnote("From the accounts you spend from, with expected income and bills on their dates. Everyday spending isn't included.")
+            Redesign.footnote("Your spending accounts, with expected income and bills on their dates. Everyday spending isn't included.")
                 .padding(.top, 20)
         }
 
-        private func chart(_ f: CashForecast) -> some View {
+        /// From today to the end of the chosen days, with each day's dip when bills go out before pay comes in
+        private func points(_ f: CashForecast, days: Int) -> [(id: Int, date: Date, value: Double)] {
+            func v(_ m: Money) -> Double { (m.decimal as NSDecimalNumber).doubleValue }
+            let today = app.calendar.startOfDay(for: app.today)
+            let last = app.calendar.date(byAdding: .day, value: days, to: today) ?? today
+            var out: [(Date, Double)] = [(today, v(f.start))]
+            for day in f.days {
+                if day.low.currency == day.balance.currency, day.low < day.balance { out.append((day.date, v(day.low))) }
+                out.append((day.date, v(day.balance)))
+            }
+            out.append((max(last, out.last?.0 ?? last), v(f.end)))
+            return out.enumerated().map { ($0.offset, $0.element.0, $0.element.1) }
+        }
+
+        private func chart(_ f: CashForecast, days: Int) -> some View {
             Chart {
-                ForEach(f.days) { day in
-                    LineMark(x: .value("Day", day.date), y: .value("Balance", (day.balance.decimal as NSDecimalNumber).doubleValue))
+                ForEach(points(f, days: days), id: \.id) { point in
+                    LineMark(x: .value("Day", point.date), y: .value("Balance", point.value))
                         .interpolationMethod(.stepEnd)
                         .foregroundStyle(Theme.primary)
                 }
@@ -612,7 +633,7 @@ extension Redesign {
             }
             Group {
                 if app.hidesCharts || app.hidesAmounts { ChartHidden(height: 180) }
-                else if shown.count < 2 { Redesign.footnote("The line starts once there are two days of entries.").frame(height: 60) }
+                else if shown.count < 2 { Redesign.footnote("The line starts once there are two days of activity.").frame(height: 60) }
                 else { chart(shown, chosen: day) }
             }
             .rdPanel(padding: 14)
@@ -627,11 +648,11 @@ extension Redesign {
             DetailCard {
                 DetailRow(label: "You owned", value: app.money(worth.assets))
                 DetailRow(label: "You owed", value: app.money(worth.liabilities))
-                DetailRow(label: "Net worth", value: app.money(worth.total))
+                DetailRow(label: "Total after debts", value: app.money(worth.total))
             }
             Redesign.footnote(known
-                ? "Worked out from what's recorded up to the end of \(app.fullDay(day)). Accounts left out of net worth aren't counted."
-                : "This is before anything was recorded in the app, so it isn't your full picture.")
+                ? "Based on what's saved up to \(app.fullDay(day)). Accounts you've left out aren't counted."
+                : "This is before anything was added to the app, so it isn't your full picture.")
                 .padding(.top, 12)
         }
 
@@ -645,17 +666,17 @@ extension Redesign {
             let picked = shown.first { app.snapshot.calendar.isDate($0.day, inSameDayAs: chosen) }
             return Chart {
                 ForEach(shown, id: \.day) { point in
-                    AreaMark(x: .value("Day", point.day), yStart: .value("Low", low - pad), yEnd: .value("Net worth", value(point.total)))
+                    AreaMark(x: .value("Day", point.day), yStart: .value("Low", low - pad), yEnd: .value("Total after debts", value(point.total)))
                         .interpolationMethod(.stepEnd)
                         .foregroundStyle(LinearGradient(colors: [Theme.primary.opacity(0.18), Theme.primary.opacity(0.02)],
                                                         startPoint: .top, endPoint: .bottom))
-                    LineMark(x: .value("Day", point.day), y: .value("Net worth", value(point.total)))
+                    LineMark(x: .value("Day", point.day), y: .value("Total after debts", value(point.total)))
                         .interpolationMethod(.stepEnd)
                         .foregroundStyle(Theme.primary)
                 }
                 if let picked {
                     RuleMark(x: .value("Chosen", picked.day)).foregroundStyle(Theme.muted.opacity(0.5))
-                    PointMark(x: .value("Chosen", picked.day), y: .value("Net worth", value(picked.total)))
+                    PointMark(x: .value("Chosen", picked.day), y: .value("Total after debts", value(picked.total)))
                         .foregroundStyle(Theme.primary).symbolSize(60)
                 }
             }
@@ -688,7 +709,7 @@ extension Redesign {
                 }
             }
             .frame(height: 180)
-            .accessibilityLabel("Net worth over the past days")
+            .accessibilityLabel("Total after debts over the past days")
             .accessibilityValue(picked.map { "\(app.fullDay($0.day)): \(app.money($0.total))" } ?? "")
         }
     }
@@ -787,9 +808,9 @@ extension Redesign {
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.border.opacity(0.6)))
 
-            Button { app.open(.breakdown) } label: { HStack { Text("Understand My Safe to Spend"); Image(systemName: "arrow.right") } }
+            Button { app.open(.breakdown) } label: { HStack { Text("Understand Safe to spend"); Image(systemName: "arrow.right") } }
                 .buttonStyle(PrimaryButtonStyle()).padding(.top, 24)
-            Button { app.show(.activity) } label: { Label("Find a transaction", systemImage: "magnifyingglass") }
+            Button { app.show(.activity) } label: { Label("Find an item", systemImage: "magnifyingglass") }
                 .rdText(.label).foregroundStyle(Theme.primary).frame(maxWidth: .infinity, minHeight: 44).padding(.top, 8)
                 .onAppear {
                     #if DEBUG
@@ -866,8 +887,8 @@ extension Redesign {
                 HStack(spacing: 12) {
                     IconBox(symbol: "arrow.down.left", small: true)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(private: plan.alreadyReceived != nil && said == nil ? "Salary already recorded this month"
-                             : "Record \(app.money(plan.amount)) salary into \(app.accountLabel(plan.accountId))").rdText(.cardTitle)
+                        Text(private: plan.alreadyReceived != nil && said == nil ? "Salary already added this month"
+                             : "Add \(app.money(plan.amount)) salary to \(app.accountLabel(plan.accountId))").rdText(.cardTitle)
                         Text(plan.item == nil ? "Then plan the month" : "From your plan, then budget and goals for the month")
                             .rdText(.caption).foregroundStyle(Theme.muted)
                     }
@@ -946,18 +967,18 @@ extension Redesign {
 
         private var faqs: [(String, String)] {
             [
-                ("How is Safe to Spend calculated?",
-                 "The money in accounts you spend from (\(app.money(app.cash))), minus what's kept back (\(app.money(app.reserved))): bills and payments not paid yet, money put aside and extra money kept back. It never goes below zero. Loans and credit limits are never counted as cash. Your monthly budget isn't taken away a second time."),
+                ("How is Safe to spend worked out?",
+                 "The money you have (\(app.money(app.cash))), minus what's set aside (\(app.money(app.reserved))): bills due, savings, any extra you keep, and categories you've chosen to keep aside. It never goes below zero. Loans and credit don't count as money you have. Your ordinary budget isn't taken off again."),
                 ("How does my credit card affect my cash?",
-                 "What you owe on the card is shown apart from your cash. Credit you could still use is borrowing, not Safe to spend. Paying the card lowers both your cash and what you owe. It isn't counted as new spending."),
+                 "What you owe on the card is shown on its own. Unused credit isn't money you have. Paying the card isn't new spending."),
                 ("I've already paid a bill. What should I do?",
-                 "Open the bill and choose Link Existing Payment if the payment is already in Activity. If it isn't, choose Record Payment. Paid bills no longer count as bills to pay."),
+                 "Open the bill. If the payment is saved already, tap Link existing payment. If not, tap Mark as paid."),
                 ("Can I correct a mistake?",
-                 "Use Undo in the confirmation right after saving. You can also open any transaction in Activity and edit or delete it. To fix a balance, tap +, then More…, then A balance is wrong."),
+                 "Tap Undo right after saving. Or open the item in Activity to change or delete it. To fix a balance, tap +, then More…, then A balance is wrong."),
                 ("Why do I have to turn the automation on myself?",
-                 "Apple adds a shared automation switched off, so nothing runs without your say-so. Open Shortcuts, tap Automation and switch it on. It's a one-time step."),
+                 "Shortcuts adds the automation, but it starts turned off. Open Shortcuts, tap Automation and switch it on. You only need to do this once."),
                 ("Will this move real money?",
-                 "No. Nokael records what you've already done. No bank is connected, and no payments or transfers are sent."),
+                 "No. The app only notes what you've done. No bank is connected and no money is sent."),
             ]
         }
 

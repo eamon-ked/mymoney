@@ -33,7 +33,7 @@ enum StoreError: LocalizedError, Equatable {
             case .reasonRequired: return .invalid("Add a short reason so you can find this later.")
             case .wrongAccountKind(let hint): return .invalid(hint + ".")
             case .mixedCurrencies: return .invalid("Both sides need the same currency.")
-            case .unbalanced, .noLines, .unknownAccount: return .invalid("This entry doesn't add up, so it wasn't saved.")
+            case .unbalanced, .noLines, .unknownAccount: return .invalid("This item doesn't add up, so it wasn't saved.")
             }
         }
         if let e = error as? BudgetError {
@@ -456,6 +456,8 @@ final class LedgerStore {
 
     func void(_ entryId: UUID, reason: String? = nil) throws {
         guard let record = entryRecord(entryId), record.status == .posted else { throw StoreError.notFound }
+        // The day's first deletion keeps a copy of how things were, in case it was a mistake
+        saveTodaysCopy()
         let entry = record.entry
         record.status = .void
         record.updatedAt = now()
@@ -884,6 +886,19 @@ final class LedgerStore {
     func archivePlannedItem(_ id: UUID) throws {
         guard let record = fetch(PlannedItemRecord.self, #Predicate { $0.id == id }).first else { throw StoreError.notFound }
         archive(record)
+        context.insert(AuditRecord(action: "bill.stopped", subjectId: id, summary: "Stopped \(record.name)"))
+        try commit()
+    }
+
+    /// A stopped bill or expected income starts again; its dates from today are worked out afresh
+    func restartPlannedItem(_ id: UUID) throws {
+        guard let record = fetch(PlannedItemRecord.self, #Predicate { $0.id == id }).first, record.archived else {
+            throw StoreError.notFound
+        }
+        record.archived = false
+        record.updatedAt = now()
+        regenerateOccurrences(for: record.item)
+        context.insert(AuditRecord(action: "bill.restarted", subjectId: id, summary: "Started \(record.name) again"))
         try commit()
     }
 
@@ -1276,8 +1291,12 @@ final class LedgerStore {
         for record in unlinked {
             let entry = record.entry
             let candidates = open.filter { occ in
-                guard let item = items.first(where: { $0.id == occ.itemId }), let category = item.categoryId else { return false }
-                return entry.lines.contains { $0.accountId == category } && abs(occ.dueDate.timeIntervalSince(record.date)) <= window
+                guard let item = items.first(where: { $0.id == occ.itemId }),
+                      abs(occ.dueDate.timeIntervalSince(record.date)) <= window else { return false }
+                if let category = item.categoryId, entry.lines.contains(where: { $0.accountId == category }) { return true }
+                // A bank message that didn't say it was pay ("Other income"): the exact amount into the account it's paid to
+                guard let account = item.accountId else { return false }
+                return entry.lines.contains { $0.accountId == account && $0.amount == item.amount }
             }
             guard let best = candidates.min(by: { abs($0.dueDate.timeIntervalSince(record.date)) < abs($1.dueDate.timeIntervalSince(record.date)) })
             else { continue }
@@ -1288,6 +1307,21 @@ final class LedgerStore {
             changed = true
         }
         if changed { try commit() }
+    }
+
+    /// Income of exactly this amount already in this account within 10 days, not settling anything expected:
+    /// pay a bank message saved before the person said it arrived
+    func unlinkedIncome(_ amount: Money, into accountId: UUID, near date: Date) -> EntryRecord? {
+        let window: TimeInterval = 10 * 86_400
+        let from = date.addingTimeInterval(-window), to = date.addingTimeInterval(window)
+        let kind = EntryKind.income.rawValue
+        let paying = Set(fetch(OccurrenceRecord.self).flatMap { $0.occurrence.paidEntryIds })
+        return fetch(EntryRecord.self, #Predicate { $0.kindRaw == kind && $0.date >= from && $0.date <= to })
+            .filter { r in
+                r.status == .posted && r.occurrenceId == nil && !paying.contains(r.id)
+                    && r.lines.contains { $0.accountId == accountId && $0.minorUnits == amount.minorUnits && $0.currency == amount.currency }
+            }
+            .min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
     }
 
     /// The parts of a recorded card or loan payment
@@ -1389,7 +1423,7 @@ final class LedgerStore {
             let old = opening.entry.amount(on: accountId) ?? .zero(balance.currency)
             guard balance != old else { return }
             if record.kind.isLiability && (current - old + balance).isPositive {
-                throw StoreError.invalid("Payments since then already add up to more than that. Check the amount, or delete a payment that was recorded twice.")
+                throw StoreError.invalid("Payments since then already add up to more than that. Check the amount, or delete a payment that was saved twice.")
             }
             if balance.isZero { try void(opening.id, reason: "Opening balance corrected to zero"); return }
             let entry: Entry
@@ -1429,6 +1463,36 @@ final class LedgerStore {
         all.removeAll { $0.id == finding.id }
         let data = try? JSONEncoder().encode(all)
         try updateSettings { $0.statementFindingsData = data; $0.dismissedFindings.append(finding.id) }
+    }
+
+    // MARK: - Clearing Home's to do
+
+    /// What clearing changed, so Undo can put it back exactly
+    struct ClearedTasks {
+        let dismissedBefore: [String]
+        let findingsBefore: Data?
+    }
+
+    /// Stops showing these on Home until their situation changes. A statement's suggestion is
+    /// turned down as "Not this" did, so a rescan doesn't bring it back.
+    @discardableResult
+    func clearTasks(_ tasks: [HomeTask]) throws -> ClearedTasks {
+        let snapshot = self.snapshot
+        let before = ClearedTasks(dismissedBefore: settings.dismissedFindings, findingsBefore: settings.statementFindingsData)
+        let findingIds = Set(tasks.compactMap { if case .finding(let f) = $0 { f.id } else { nil } })
+        var findings = (settings.statementFindingsData.flatMap { try? JSONDecoder().decode([StatementFinding].self, from: $0) }) ?? []
+        findings.removeAll { findingIds.contains($0.id) }
+        let data = findingIds.isEmpty ? settings.statementFindingsData : try? JSONEncoder().encode(findings)
+        let keys = tasks.map { if case .finding(let f) = $0 { f.id } else { $0.clearKey(snapshot) } }
+        try updateSettings { s in
+            s.statementFindingsData = data
+            for key in keys where !s.dismissedFindings.contains(key) { s.dismissedFindings.append(key) }
+        }
+        return before
+    }
+
+    func undoClear(_ cleared: ClearedTasks) throws {
+        try updateSettings { $0.dismissedFindings = cleared.dismissedBefore; $0.statementFindingsData = cleared.findingsBefore }
     }
 
     /// "Yes": pay becomes the salary plan, a loan or bill a monthly bill, all from the account it was seen in
@@ -1507,7 +1571,7 @@ final class LedgerStore {
     /// "This is not a loan": its payment bill goes, it leaves Home's questions, and the empty account is put away
     func dropUnfinishedLoan(_ loanId: UUID) throws {
         guard canDropUnfinishedLoan(loanId), let loan = account(loanId) else {
-            throw StoreError.invalid("Payments are already recorded on it. Change its type instead.")
+            throw StoreError.invalid("Payments are already saved on it. Change its type instead.")
         }
         if loan.debtTerms != nil { try saveDebtTerms(nil, for: loanId, paidFrom: nil) }
         try updateSettings { $0.unfinishedLoans.removeAll { $0 == loanId } }
@@ -1679,7 +1743,7 @@ final class LedgerStore {
         var target: LedgerAccountRecord?
         if let targetId {
             guard targetId != accountId, let t = account(targetId), t.kind.isBalanceSheet, !t.archived else {
-                throw StoreError.invalid("Choose another of your accounts to move the entries to.")
+                throw StoreError.invalid("Choose another of your accounts to move the items to.")
             }
             target = t
         }
@@ -1687,7 +1751,7 @@ final class LedgerStore {
         guard kind != record.kind || !moving.isEmpty else { return }
         if record.kind.isLiability && !kind.isLiability
             && snapshot.entries(touching: accountId).contains(where: { $0.kind == .debtPayment && !moving.contains($0) }) {
-            throw StoreError.invalid("Payments to it are recorded as card or loan payments. Delete them first, or move them to another account.")
+            throw StoreError.invalid("Payments to it are saved as card or loan payments. Delete them first, or move them to another account.")
         }
 
         let zero = Money.zero(record.currency)
@@ -1698,7 +1762,7 @@ final class LedgerStore {
         let moved = moving.compactMap { $0.entry.amount(on: accountId) }.sum(record.currency)
         let after = snapshot.balance(accountId) - moved - oldOpening + newOpening
         if kind.isLiability && after.isPositive {
-            throw StoreError.invalid("The money recorded coming in is more than it was added with, so it would show nothing owed. Move the entries that belong to another account, or correct the amount it was added with.")
+            throw StoreError.invalid("The money saved coming in is more than it was added with, so it would show nothing owed. Move the items that belong to another account, or correct the amount it was added with.")
         }
 
         if record.kind.isLiability && !kind.isLiability && record.debtTerms != nil {
@@ -1743,7 +1807,9 @@ final class LedgerStore {
     @discardableResult
     func recordAsDebtPayment(_ entryId: UUID, debt debtId: UUID, from fundingId: UUID, amount: Money, interest: Money,
                              fees: Money, date: Date, occurrenceId: UUID? = nil) throws -> UUID {
-        guard let record = entryRecord(entryId), record.status == .posted, record.kind == .expense || isMoveBetweenOwnMoney(record),
+        // Money in counts too: a bank saying it "received" your loan payment was money that left the account
+        guard let record = entryRecord(entryId), record.status == .posted,
+              record.kind == .expense || record.kind == .income || isMoveBetweenOwnMoney(record),
               let debt = account(debtId), debt.kind.isLiability,
               let funding = account(fundingId), funding.kind.isAsset else { throw StoreError.notFound }
         guard amount.isPositive else { throw StoreError.invalid("Enter an amount greater than zero.") }
@@ -1895,7 +1961,7 @@ final class LedgerStore {
         let entry: Entry
         do {
             entry = try EntryFactory.transfer(amount, from: own.info, to: person.info, date: record.date,
-                                              memo: record.memo.isEmpty ? "Paid back to \(person.name)" : record.memo)
+                                              memo: ownName(record.memo) ?? "Paid back to \(person.name)")
         } catch { throw StoreError.from(error) }
         return try replace(entryId, with: entry, notes: record.notes)
     }
@@ -1930,10 +1996,12 @@ final class LedgerStore {
         let entry: Entry
         do {
             if record.kind == .expense {
-                entry = try EntryFactory.transfer(amount, from: own.info, to: person.info, date: record.date, memo: record.memo)
+                entry = try EntryFactory.transfer(amount, from: own.info, to: person.info, date: record.date,
+                                                  memo: ownName(record.memo) ?? "Lent to \(person.name)")
             } else {
                 // More than they owed means they lent you the rest
-                entry = try EntryFactory.transfer(amount, from: person.info, to: own.info, date: record.date, memo: record.memo)
+                entry = try EntryFactory.transfer(amount, from: person.info, to: own.info, date: record.date,
+                                                  memo: ownName(record.memo) ?? "From \(person.name)")
             }
         } catch let error as StoreError { throw error } catch { throw StoreError.from(error) }
         return try replace(entryId, with: entry, notes: record.notes)
@@ -2004,11 +2072,154 @@ final class LedgerStore {
         try commit()
     }
 
+    static let mergedAwayAction = "entry.mergedAway"
+
+    /// Why an entry no longer counts. Only `deleted` was the person deleting it; the others were joined
+    /// with or changed into another entry, which is where its money is counted now.
+    enum Removal: Hashable {
+        /// Deleted by the person, with the reason they gave
+        case deleted(reason: String?)
+        /// The same payment saved twice: joined into another entry, counted once there
+        case merged(into: UUID?)
+        /// Half of a move between accounts, now counted in the move
+        case joinedIntoMove(into: UUID?)
+        /// The bank reversed it
+        case reversed
+        /// Edited: the changed one counts instead
+        case changed(into: UUID?)
+        /// A change that was undone; the entry before it counts again
+        case undone
+
+        /// A short word for lists
+        var tag: String {
+            switch self {
+            case .deleted: "Deleted"
+            case .merged, .joinedIntoMove: "Merged"
+            case .reversed: "Reversed"
+            case .changed: "Changed"
+            case .undone: "Undone"
+            }
+        }
+
+        /// The entry its money is counted in now
+        var linked: UUID? {
+            switch self {
+            case .merged(let id), .joinedIntoMove(let id), .changed(let id): id
+            default: nil
+            }
+        }
+    }
+
+    /// Why each entry that no longer counts went, worked out in one pass
+    func removals() -> [UUID: Removal] {
+        let voided = fetch(EntryRecord.self, #Predicate { $0.statusRaw == "void" })
+        guard !voided.isEmpty else { return [:] }
+        let all = fetch(EntryRecord.self)
+        var replacedBy: [UUID: UUID] = [:]
+        for r in all { if let was = r.replacesId { replacedBy[was] = r.id } }
+        let posted = Set(all.filter { $0.status == .posted }.map(\.id))
+        let voidAction = "entry.voided", mergedAway = Self.mergedAwayAction, mergedAction = "entry.merged"
+        let voids = Dictionary(fetch(AuditRecord.self, #Predicate { $0.action == voidAction }).map { ($0.subjectId, $0.reason) },
+                               uniquingKeysWith: { a, _ in a })
+        let away = Dictionary(fetch(AuditRecord.self, #Predicate { $0.action == mergedAway }).map { ($0.subjectId, $0.reason) },
+                              uniquingKeysWith: { a, _ in a })
+        let merges = fetch(AuditRecord.self, #Predicate { $0.action == mergedAction })
+        var result: [UUID: Removal] = [:]
+        for record in voided {
+            let id = record.id
+            if let next = replacedBy[id] {
+                result[id] = .changed(into: currentEntryId(from: next))
+            } else if let was = record.replacesId, posted.contains(was) {
+                result[id] = .undone
+            } else if let link = away[id] {
+                result[id] = .merged(into: link.flatMap(UUID.init(uuidString:)).flatMap(currentEntryId(from:)))
+            } else if let reason = voids[id] {
+                if let reason, reason.hasPrefix(Self.pairedReason) {
+                    result[id] = .joinedIntoMove(into: moveHolding(record)?.id)
+                } else if let reason, reason.hasPrefix(Self.reversedReason) {
+                    result[id] = .reversed
+                } else {
+                    result[id] = .deleted(reason: reason)
+                }
+            } else if let merge = merges.first(where: { $0.summary.hasPrefix("Joined \"\(record.memo)\" (\(describe(record.entry)))") }) {
+                // Joined before the link was kept: the merge's own record names it
+                result[id] = .merged(into: currentEntryId(from: merge.subjectId))
+            } else if let twin = alreadyRecorded(like: id) {
+                // Hidden by the app without a record of why, with its twin still counted: joined
+                result[id] = .merged(into: twin.id)
+            } else {
+                result[id] = .deleted(reason: nil)
+            }
+        }
+        return result
+    }
+
+    func removal(of entryId: UUID) -> Removal? {
+        guard entryRecord(entryId)?.status == .void else { return nil }
+        return removals()[entryId]
+    }
+
+    /// The move between accounts that now counts this half: same account and amount, within 3 days
+    private func moveHolding(_ half: EntryRecord) -> EntryRecord? {
+        let sides = half.lines.filter { account($0.accountId)?.kind.isBalanceSheet == true }.map { "\($0.accountId)|\($0.minorUnits)" }
+        let transfer = EntryKind.transfer.rawValue
+        return fetch(EntryRecord.self, #Predicate { $0.statusRaw == "posted" && $0.kindRaw == transfer }).first { move in
+            abs(move.date.timeIntervalSince(half.date)) <= 3 * 86_400 && move.lines.contains { sides.contains("\($0.accountId)|\($0.minorUnits)") }
+        }
+    }
+
+    /// Entries the person deleted that can still come back, newest first. Ones joined into
+    /// another entry or changed aren't here: their money still counts, in that other entry.
+    var restorableEntries: [EntryRecord] {
+        let removals = removals()
+        return fetch(EntryRecord.self, #Predicate { $0.statusRaw == "void" })
+            .filter { if case .deleted = removals[$0.id] { return true } else { return false } }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// Entries joined into another (the same payment saved twice, or half of a move), newest first
+    var mergedEntries: [(record: EntryRecord, removal: Removal)] {
+        let removals = removals()
+        return fetch(EntryRecord.self, #Predicate { $0.statusRaw == "void" }).compactMap { r in
+            guard let removal = removals[r.id] else { return nil }
+            switch removal {
+            case .merged, .joinedIntoMove: return (r, removal)
+            default: return nil
+            }
+        }.sorted { $0.record.updatedAt > $1.record.updatedAt }
+    }
+
+    /// An entry that's in place now and looks like this deleted one (same account and amount, within 3 days),
+    /// so bringing the deleted one back would count it twice: it may have come back by a statement or by hand
+    func alreadyRecorded(like entryId: UUID) -> EntryRecord? {
+        guard let deleted = entryRecord(entryId) else { return nil }
+        let sides = deleted.lines.filter { account($0.accountId)?.kind.isBalanceSheet == true }
+            .map { "\($0.accountId)|\($0.minorUnits)" }
+        guard !sides.isEmpty else { return nil }
+        let window: TimeInterval = 3 * 86_400
+        return fetch(EntryRecord.self, #Predicate { $0.statusRaw == "posted" }).first { other in
+            other.id != entryId && abs(other.date.timeIntervalSince(deleted.date)) <= window
+                && other.lines.contains { sides.contains("\($0.accountId)|\($0.minorUnits)") }
+        }
+    }
+
+    /// Brings back several deleted entries. Ones that look already recorded are left out unless asked;
+    /// returns how many came back and how many were left out
+    @discardableResult
+    func restore(_ entryIds: [UUID], includingLookAlikes: Bool = false) throws -> (restored: Int, skipped: Int) {
+        var restored = 0, skipped = 0
+        for id in entryIds {
+            if !includingLookAlikes, alreadyRecorded(like: id) != nil { skipped += 1; continue }
+            do { try restore(id); restored += 1 } catch { skipped += 1 }
+        }
+        return (restored, skipped)
+    }
+
     /// A move between your accounts made from two halves goes back to being those two entries
     func unpairTransfer(_ transferId: UUID) throws -> [UUID] {
         guard let transfer = entryRecord(transferId), transfer.status == .posted, transfer.kind == .transfer,
               let originalId = transfer.replacesId, let original = entryRecord(originalId), original.status == .void else {
-            throw StoreError.invalid("This wasn't made from two entries, so there's nothing to go back to. Edit it instead.")
+            throw StoreError.invalid("This wasn't made from two items, so there's nothing to go back to. Edit it instead.")
         }
         let moved = transfer.lines.filter { $0.minorUnits > 0 }.reduce(Int64(0)) { $0 + $1.minorUnits }
         let voided = "entry.voided"
@@ -2028,8 +2239,13 @@ final class LedgerStore {
         original.needsReview = true
         twin?.status = .posted
         twin?.updatedAt = now()
+        let person = transfer.lines.first { account($0.accountId)?.kind == .lent }
+        let what = person.map { p in
+            let name = account(p.accountId)?.name ?? ""
+            return p.minorUnits > 0 ? "money lent to \(name)" : "money from \(name)"
+        } ?? "a move between your accounts"
         context.insert(AuditRecord(action: "entry.unpaired", subjectId: transferId,
-                                   summary: "\"\(before.memo)\" (\(describe(before))) is no longer a move between your accounts"))
+                                   summary: "\"\(before.memo)\" (\(describe(before))) is no longer \(what)"))
         try commit()
         return [original.id] + (twin.map { [$0.id] } ?? [])
     }
@@ -2072,6 +2288,16 @@ final class LedgerStore {
     /// account already shows the same money arriving or leaving, that was the same move, so it's
     /// folded in rather than counted twice
     @discardableResult
+    /// An entry's own name, or nil when it only carries a category's name ("Other spending" for a bank
+    /// message with no shop in it). A move between accounts or a loan then gets a name that says where
+    /// the money went, rather than the name of a category it no longer belongs to.
+    func ownName(_ memo: String) -> String? {
+        let name = memo.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return nil }
+        let categories = snapshot.accountRecords.filter { $0.kind.isCategory }.map { $0.name.lowercased() }
+        return categories.contains(name.lowercased()) ? nil : name
+    }
+
     func recordAsTransfer(_ entryId: UUID, other otherId: UUID) throws -> UUID {
         guard let record = entryRecord(entryId), record.status == .posted, [.expense, .income].contains(record.kind),
               let line = ownLine(of: record), let own = account(line.accountId),
@@ -2082,8 +2308,10 @@ final class LedgerStore {
         let entry: Entry
         do {
             entry = record.kind == .expense
-                ? try EntryFactory.transfer(amount, from: own.info, to: other.info, date: record.date, memo: record.memo)
-                : try EntryFactory.transfer(amount, from: other.info, to: own.info, date: record.date, memo: record.memo)
+                ? try EntryFactory.transfer(amount, from: own.info, to: other.info, date: record.date,
+                                            memo: ownName(record.memo) ?? "To \(other.name)")
+                : try EntryFactory.transfer(amount, from: other.info, to: own.info, date: record.date,
+                                            memo: ownName(record.memo) ?? "From \(other.name)")
         } catch { throw StoreError.from(error) }
         let twin = transferTwin(of: record, in: other.id)
         let before = record.entry
@@ -2101,6 +2329,377 @@ final class LedgerStore {
         try commit()
         return fresh.id
     }
+
+    // MARK: - Saying what an entry really was
+
+    /// What a person can say an entry really was. Every change keeps the amount, date, note and where it
+    /// came from; the original stays in History, and `undoChange` puts it back.
+    enum EntryChange {
+        /// Money in that was money out, or the other way round
+        case flip
+        /// A plain income or spending entry on this account again: a move, loan payment or lending that wasn't
+        case plain(keeping: UUID)
+        case transfer(other: UUID)
+        case lending(person: UUID)
+        case payBack(person: UUID)
+        case debtPayment(debt: UUID, from: UUID, amount: Money, interest: Money, fees: Money, date: Date)
+    }
+
+    /// The one way every "It was something else" choice is saved. Returns the entry now in effect.
+    /// A bank message changed this way is remembered (`learn`), so the next one like it is saved the same way.
+    @discardableResult
+    func change(_ entryId: UUID, to change: EntryChange, learn: Bool = true) throws -> UUID {
+        guard let record = entryRecord(entryId), record.status == .posted else { throw StoreError.notFound }
+        let rule = learn ? captureRule(for: record, change: change) : nil
+        let id: UUID
+        switch change {
+        case .flip: id = try flipDirection(entryId)
+        case .plain(let keeping): id = try makePlain(entryId, keeping: keeping)
+        case .transfer(let other):
+            try checkSameCurrency(record, other)
+            id = try recordAsTransfer(entryId, other: other)
+        case .lending(let person):
+            try checkSameCurrency(record, person)
+            id = try recordAsLending(entryId, person: person)
+        case .payBack(let person):
+            try checkSameCurrency(record, person)
+            id = try recordAsPayBack(entryId, person: person)
+        case .debtPayment(let debt, let from, let amount, let interest, let fees, let date):
+            try checkSameCurrency(record, debt)
+            id = try recordAsDebtPayment(entryId, debt: debt, from: from, amount: amount, interest: interest, fees: fees, date: date)
+        }
+        if let rule { try updateSettings { $0.captureRules = CaptureRule.learning(rule, in: $0.captureRules) } }
+        return id
+    }
+
+    // MARK: - Remembering what bank messages really were
+
+    /// What to remember when a bank message's entry is changed: only a change to the entry as it arrived
+    private func captureRule(for record: EntryRecord, change: EntryChange) -> CaptureRule? {
+        guard record.source == .sms, [.expense, .income].contains(record.kind),
+              let key = CaptureRule.key(record.memo), let own = ownLine(of: record)?.accountId else { return nil }
+        let kind: CaptureRule.Kind, other: UUID?
+        switch change {
+        case .flip: (kind, other) = (.flip, nil)
+        case .transfer(let id): (kind, other) = (.transfer, id)
+        case .lending(let id): (kind, other) = (.lending, id)
+        case .payBack(let id): (kind, other) = (.payBack, id)
+        case .debtPayment(let debt, _, _, _, _, _): (kind, other) = (.debtPayment, debt)
+        case .plain: return nil
+        }
+        return CaptureRule(key: key, arrivedAsIncome: record.kind == .income, accountId: own, kind: kind, otherId: other, learnedAt: now())
+    }
+
+    /// Forgets what was learned from this entry, when the change is undone
+    private func forgetCaptureRule(for original: EntryRecord) {
+        guard original.source == .sms, [.expense, .income].contains(original.kind),
+              let key = CaptureRule.key(original.memo), let own = ownLine(of: original)?.accountId else { return }
+        settings.captureRules = CaptureRule.forgetting(key: key, income: original.kind == .income, accountId: own, in: settings.captureRules)
+    }
+
+    /// A bank message just saved, done the way the person did the last one like it. It stays on To check
+    /// saying so. nil when there's no rule, or the rule no longer fits (the loan was paid off, say).
+    @discardableResult
+    func applyCaptureRule(to entryId: UUID) -> UUID? {
+        guard let record = entryRecord(entryId), record.status == .posted, record.source == .sms,
+              [.expense, .income].contains(record.kind), let line = ownLine(of: record),
+              let rule = CaptureRule.match(memo: record.memo, income: record.kind == .income, accountId: line.accountId,
+                                           in: settings.captureRules) else { return nil }
+        let amount = Money(minorUnits: line.minorUnits, currency: line.currency).magnitude
+        let change: EntryChange
+        let said: String
+        switch rule.kind {
+        case .flip:
+            change = .flip
+            said = record.kind == .income ? "money out" : "money in"
+        case .transfer:
+            guard let other = rule.otherId.flatMap(account), !other.archived else { return nil }
+            change = .transfer(other: other.id)
+            said = "a move \(record.kind == .income ? "from" : "to") \(other.name)"
+        case .lending:
+            guard let person = rule.otherId.flatMap(account), !person.archived else { return nil }
+            change = .lending(person: person.id)
+            said = record.kind == .income ? "money from \(person.name)" : "money lent to \(person.name)"
+        case .payBack:
+            guard let person = rule.otherId.flatMap(account), !person.archived else { return nil }
+            change = .payBack(person: person.id)
+            said = "paying \(person.name) back"
+        case .debtPayment:
+            guard let debt = rule.otherId.flatMap(account), !debt.archived, debt.kind.isLiability else { return nil }
+            let split = DebtCalculator.split(payment: amount, owed: snapshot.balance(debt.id).negated,
+                                             annualRateBps: debt.debtRateBps ?? 0)
+            guard split.overpaid.isZero else { return nil }
+            change = .debtPayment(debt: debt.id, from: line.accountId, amount: amount, interest: split.interest,
+                                  fees: .zero(amount.currency), date: record.date)
+            said = "a payment to \(debt.name)"
+        }
+        guard let id = try? self.change(entryId, to: change, learn: false), let fresh = entryRecord(id) else { return nil }
+        fresh.needsReview = true
+        fresh.reviewReason = "Saved as \(said), like the last one. If that's wrong, tap It was something else."
+        try? commit()
+        return id
+    }
+
+    /// Whether money in could be money out (or back): a plain entry on one of your accounts, not paying a bill
+    func canFlip(_ record: EntryRecord) -> Bool {
+        guard record.status == .posted, [.expense, .income].contains(record.kind), record.occurrenceId == nil,
+              record.lines.count == 2, ownLine(of: record) != nil else { return false }
+        return !record.lines.contains { account($0.accountId)?.kind == .lent }
+    }
+
+    /// Money in saved as money out, or money out saved as money in (a bank saying it "received" your loan
+    /// payment, say): the same amount on the same account, going the other way, in a fitting category
+    @discardableResult
+    func flipDirection(_ entryId: UUID) throws -> UUID {
+        guard let record = entryRecord(entryId), record.status == .posted, [.expense, .income].contains(record.kind) else {
+            throw StoreError.notFound
+        }
+        if record.occurrenceId != nil {
+            throw StoreError.invalid("This pays a bill. Unlink it from the bill first, then change it.")
+        }
+        guard canFlip(record), let line = ownLine(of: record), let own = account(line.accountId) else {
+            throw StoreError.invalid("This one has more than one part. Edit it instead.")
+        }
+        let amount = Money(minorUnits: line.minorUnits, currency: line.currency).magnitude
+        let toIncome = record.kind == .expense
+        let category = try plainCategory(income: toIncome, memo: record.memo)
+        let entry: Entry
+        do {
+            entry = toIncome
+                ? try EntryFactory.income(amount, to: own.info, category: category.info, date: record.date, memo: record.memo)
+                : try EntryFactory.expense(amount, from: own.info, category: category.info, date: record.date, memo: record.memo)
+        } catch { throw StoreError.from(error) }
+        return try replace(entryId, with: entry, notes: record.notes)
+    }
+
+    /// The account a plain entry made from this one could stay on: one of your own money accounts in it
+    func plainChoices(_ record: EntryRecord) -> [(account: UUID, income: Bool)] {
+        guard record.status == .posted else { return [] }
+        switch record.kind {
+        case .transfer, .debtPayment:
+            return record.lines.compactMap { line in
+                guard let a = account(line.accountId), a.kind.isAsset, a.kind != .lent, line.minorUnits != 0 else { return nil }
+                return (a.id, line.minorUnits > 0)
+            }
+        default: return []
+        }
+    }
+
+    /// A move, loan payment or lending entry that was really just money leaving (or arriving in) one of your
+    /// accounts: it becomes plain spending or income there, and the loan, person or other account goes back
+    @discardableResult
+    func makePlain(_ entryId: UUID, keeping accountId: UUID) throws -> UUID {
+        guard let record = entryRecord(entryId),
+              let choice = plainChoices(record).first(where: { $0.account == accountId }),
+              let own = account(accountId),
+              let line = record.lines.first(where: { $0.accountId == accountId }) else { throw StoreError.notFound }
+        let amount = Money(minorUnits: line.minorUnits, currency: line.currency).magnitude
+        let category = try plainCategory(income: choice.income, memo: record.memo)
+        let entry: Entry
+        do {
+            entry = choice.income
+                ? try EntryFactory.income(amount, to: own.info, category: category.info, date: record.date, memo: record.memo)
+                : try EntryFactory.expense(amount, from: own.info, category: category.info, date: record.date, memo: record.memo)
+        } catch { throw StoreError.from(error) }
+        let id = try replace(entryId, with: entry, notes: record.notes)
+        // A plain entry pays no bill and no loan; the original keeps its link, for Undo
+        if let fresh = entryRecord(id) {
+            if let occ = fresh.occurrenceId {
+                removePayment(of: fresh.entry, from: occ)
+                fresh.occurrenceId = nil
+            }
+            fresh.debtId = nil
+            fresh.debtFeesMinor = nil
+        }
+        try commit()
+        return id
+    }
+
+    /// Puts an entry back the way it was before a change: the change is removed, the original and anything
+    /// the change took away with it (`alsoRestore`, like the other half of a move) count again
+    func undoChange(_ newId: UUID, alsoRestore: [UUID] = []) throws {
+        guard let fresh = entryRecord(newId), fresh.status == .posted, let originalId = fresh.replacesId,
+              let original = entryRecord(originalId), original.status == .void else {
+            throw StoreError.invalid("This was changed again since, so it can't be undone here.")
+        }
+        let now = fresh.entry
+        fresh.status = .void
+        fresh.updatedAt = self.now()
+        if let occ = fresh.occurrenceId { removePayment(of: now, from: occ) }
+        original.status = .posted
+        original.updatedAt = self.now()
+        if let occ = original.occurrenceId { applyPayment(of: original.entry, to: occ) }
+        for id in alsoRestore {
+            guard let other = entryRecord(id), other.status == .void else { continue }
+            other.status = .posted
+            other.updatedAt = self.now()
+        }
+        forgetCaptureRule(for: original)
+        context.insert(AuditRecord(action: "entry.changeUndone", subjectId: originalId,
+                                   summary: "Put back \"\(original.memo)\" (\(describe(original.entry)))"))
+        try commit()
+    }
+
+    private func checkSameCurrency(_ record: EntryRecord, _ otherId: UUID) throws {
+        guard let line = ownLine(of: record) ?? record.lines.first, let other = account(otherId) else { return }
+        guard other.currency == line.currency else {
+            throw StoreError.invalid("\(other.name) is in \(other.currency) and this is in \(line.currency). Choose one in the same currency.")
+        }
+    }
+
+    /// "Other income" or "Other spending", or the loan category for a loan instalment with no loan to pay
+    private func plainCategory(income: Bool, memo: String) throws -> LedgerAccountRecord {
+        if !income, CategoryRules.isLoanPayment(memo) { return loanCategory }
+        let kind: AccountKind = income ? .income : .expense
+        let name = income ? "Other income" : "Other spending"
+        if let found = fetch(LedgerAccountRecord.self).first(where: { $0.kind == kind && !$0.archived && $0.name == name }) {
+            return found
+        }
+        return try createCategory(name: name, kind: kind, group: "Other", icon: "ellipsis.circle.fill")
+    }
+
+    // MARK: - One payment saved twice
+
+    /// What a merge did, so it can be put back exactly
+    struct Merge {
+        /// The entry in effect now
+        let kept: UUID
+        /// The entry the kept one was before it took the other's details, when it changed
+        let keptBefore: UUID?
+        let dropped: UUID
+        /// The message records as they were before they moved to the kept entry
+        let traces: [CaptureTrace]
+    }
+
+    /// Entries that could be this same payment saved twice (a bank message and a typed entry, say): the same
+    /// kind of entry for the same amount within a few days, the same account first, then the closest in time
+    func mergeCandidates(for record: EntryRecord, limit: Int = 3) -> [EntryRecord] {
+        guard record.status == .posted, [.expense, .income, .transfer].contains(record.kind) else { return [] }
+        let size = Self.size(of: record)
+        let mine = ownLine(of: record)?.accountId
+        let days: TimeInterval = 4 * 86_400
+        let from = record.date.addingTimeInterval(-days), to = record.date.addingTimeInterval(days)
+        let id = record.id, kind = record.kindRaw
+        let near = fetch(EntryRecord.self, #Predicate { $0.date >= from && $0.date <= to && $0.kindRaw == kind && $0.id != id })
+        return near
+            .filter { $0.status == .posted && Self.size(of: $0) == size }
+            .sorted { a, b in
+                let sameA = ownLine(of: a)?.accountId == mine, sameB = ownLine(of: b)?.accountId == mine
+                if sameA != sameB { return sameA }
+                return abs(a.date.timeIntervalSince(record.date)) < abs(b.date.timeIntervalSince(record.date))
+            }
+            .prefix(limit).map { $0 }
+    }
+
+    /// What an entry moved, in its currency
+    private static func size(of record: EntryRecord) -> Money {
+        let lines = record.lines.filter { $0.minorUnits > 0 }
+        return Money(minorUnits: lines.reduce(Int64(0)) { $0 + $1.minorUnits }, currency: lines.first?.currency ?? "")
+    }
+
+    /// Two entries that are one payment become one, counted once. Nothing is deleted: the extra one is
+    /// kept in the history as joined. The one a bank message or Apple Pay saved stays, so later messages and
+    /// the bank's balance still find it, and it takes what the person said on the other: a real category
+    /// instead of "Other", a name, the bill it pays, notes.
+    @discardableResult
+    func merge(_ entryId: UUID, into otherId: UUID) throws -> Merge {
+        guard let a = entryRecord(entryId), let b = entryRecord(otherId), a.status == .posted, b.status == .posted, a.id != b.id else {
+            throw StoreError.notFound
+        }
+        guard a.kind == b.kind, [.expense, .income, .transfer].contains(a.kind) else {
+            throw StoreError.invalid("Only two items of the same kind can be joined.")
+        }
+        guard Self.size(of: a).currency == Self.size(of: b).currency else {
+            throw StoreError.invalid("These are in different currencies, so they can't be the same payment.")
+        }
+        // The one that arrived by itself stays; otherwise the one chosen to join into
+        let (keep, drop) = a.source != nil && b.source == nil ? (a, b) : (b, a)
+        let traces = captureTraces.filter { $0.entryId == drop.id }
+        let keepEntry = keep.entry, dropEntry = drop.entry
+
+        // The extra one goes first, so the bill it paid is free for the kept one
+        drop.status = .void
+        drop.updatedAt = now()
+        if let occ = drop.occurrenceId { removePayment(of: dropEntry, from: occ) }
+
+        var better = keepEntry
+        if keep.kind != .transfer, keep.lines.count == 2, drop.lines.count == 2,
+           let keepCategory = keep.lines.first(where: { account($0.accountId)?.kind.isBalanceSheet == false }),
+           let dropCategory = drop.lines.first(where: { account($0.accountId)?.kind.isBalanceSheet == false }),
+           let keepName = account(keepCategory.accountId)?.name,
+           Self.fallbackCategories.contains(keepName), let dropName = account(dropCategory.accountId)?.name,
+           !Self.fallbackCategories.contains(dropName) {
+            better.lines = better.lines.map { line in
+                line.accountId == keepCategory.accountId ? Line(accountId: dropCategory.accountId, amount: line.amount) : line
+            }
+            if keep.memo.isEmpty || keep.memo == keepName { better.memo = drop.memo.isEmpty ? dropName : drop.memo }
+        } else if keep.memo.isEmpty, !drop.memo.isEmpty {
+            better.memo = drop.memo
+        }
+        let carriesBill = keep.occurrenceId == nil && drop.occurrenceId != nil
+        if carriesBill { better.occurrenceId = drop.occurrenceId }
+        let notes = [keep.notes, drop.notes].filter { !$0.isEmpty }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            .joined(separator: "\n")
+
+        var keptId = keep.id
+        var keptBefore: UUID?
+        if better.lines != keepEntry.lines || better.memo != keepEntry.memo || carriesBill || notes != keep.notes {
+            let fresh = Entry(kind: better.kind, date: better.date, cleared: better.cleared, memo: better.memo, lines: better.lines,
+                              occurrenceId: better.occurrenceId, reconciledIn: better.reconciledIn)
+            keptBefore = keep.id
+            keptId = try stageReplacement(keep.id, with: fresh, notes: notes).id
+        } else {
+            keep.needsReview = false
+            keep.reviewReason = nil
+            keep.updatedAt = now()
+        }
+        for var trace in traces {
+            trace.entryId = keptId
+            trace.joined = true
+            trace.maybeSameAs = nil
+            if let audit = fetch(AuditRecord.self, #Predicate { $0.id == trace.id }).first {
+                audit.reason = trace.encoded
+                audit.subjectId = keptId
+            }
+        }
+        context.insert(AuditRecord(action: Self.mergedAwayAction, subjectId: drop.id,
+                                   summary: "Joined into \"\(better.memo)\"", reason: keptId.uuidString))
+        context.insert(AuditRecord(action: "entry.merged", subjectId: keptId,
+                                   summary: "Joined \"\(dropEntry.memo)\" (\(describe(dropEntry))) into \"\(better.memo)\". Counted once.",
+                                   reason: "The same payment saved twice"))
+        try commit()
+        return Merge(kept: keptId, keptBefore: keptBefore, dropped: drop.id, traces: traces)
+    }
+
+    /// Puts both entries back as they were before `merge`
+    func undoMerge(_ merge: Merge) throws {
+        guard let kept = entryRecord(merge.kept), kept.status == .posted, let dropped = entryRecord(merge.dropped), dropped.status == .void else {
+            throw StoreError.invalid("This was changed again since, so it can't be undone here.")
+        }
+        if let beforeId = merge.keptBefore, let before = entryRecord(beforeId) {
+            kept.status = .void
+            kept.updatedAt = now()
+            if let occ = kept.occurrenceId { removePayment(of: kept.entry, from: occ) }
+            before.status = .posted
+            before.updatedAt = now()
+            if let occ = before.occurrenceId { applyPayment(of: before.entry, to: occ) }
+        }
+        dropped.status = .posted
+        dropped.updatedAt = now()
+        if let occ = dropped.occurrenceId { applyPayment(of: dropped.entry, to: occ) }
+        for trace in merge.traces {
+            if let audit = fetch(AuditRecord.self, #Predicate { $0.id == trace.id }).first {
+                audit.reason = trace.encoded
+                if let entry = trace.entryId { audit.subjectId = entry }
+            }
+        }
+        context.insert(AuditRecord(action: "entry.mergeUndone", subjectId: merge.dropped,
+                                   summary: "Put back \"\(dropped.memo)\" (\(describe(dropped.entry))) as its own entry"))
+        try commit()
+    }
+
+    /// The categories an entry gets when nobody said what it was
+    static let fallbackCategories: Set<String> = ["Other income", "Other spending"]
 
     /// The other half of a move between two of your accounts, saved on its own: the same amount going
     /// the opposite way in that account within a few days. It's removed when the move is recorded, so a
@@ -2335,6 +2934,17 @@ final class LedgerStore {
         }
     }
 
+    /// Money put aside that was released is put aside again
+    func restoreReserve(_ id: UUID) throws {
+        guard let record = fetch(ReserveRecord.self, #Predicate { $0.id == id }).first, record.archived else {
+            throw StoreError.notFound
+        }
+        record.archived = false
+        record.updatedAt = now()
+        context.insert(AuditRecord(action: "reserve.restored", subjectId: id, summary: "Put \(record.name) aside again"))
+        try commit()
+    }
+
     func releaseReserve(_ id: UUID) throws {
         guard let record = fetch(ReserveRecord.self, #Predicate { $0.id == id }).first else { throw StoreError.notFound }
         record.archived = true
@@ -2355,6 +2965,8 @@ final class LedgerStore {
     func eraseAllData() throws {
         erasing = true
         defer { erasing = false }
+        // One last copy, in case this was a mistake; kept in Files › Nokael Money › Backups until the person deletes it
+        let lastCopy = isOnDisk ? try? backupData() : nil
         for type in Schema1.models { try context.delete(model: type) }
         try context.save()
         // The database also keeps its own log of every change (row numbers and times, no amounts);
@@ -2364,6 +2976,11 @@ final class LedgerStore {
         // exports waiting in the temporary folder, and what notifications remember
         let files = FileManager.default
         if let folder = Self.safetyCopyFolder, files.fileExists(atPath: folder.path) { try files.removeItem(at: folder) }
+        if let lastCopy, let folder = Self.safetyCopyFolder {
+            try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? lastCopy.write(to: folder.appendingPathComponent("Before deleting everything \(Self.fileStamp(now())).json"),
+                                options: [.atomic, .completeFileProtection])
+        }
         for url in (try? files.contentsOfDirectory(at: files.temporaryDirectory, includingPropertiesForKeys: nil)) ?? [] {
             try? files.removeItem(at: url)
         }
@@ -2378,6 +2995,9 @@ final class LedgerStore {
     @ObservationIgnored private var saveObserver: NSObjectProtocol?
 
     /// The file this store's records are kept in (nil for the in-memory one tests and demos use)
+    /// Kept in a file on this iPhone, not only in memory (as in tests and the demo)
+    var isOnDisk: Bool { databaseURL != nil }
+
     private var databaseURL: URL? {
         container.configurations.first { !$0.isStoredInMemoryOnly }?.url
     }

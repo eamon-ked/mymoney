@@ -43,6 +43,20 @@ struct ForecastTests {
         #expect(fc.end == aed(16500))
     }
 
+    @Test("When pay comes first, a bill on payday waits for it")
+    func payFirst() {
+        let rent = item("Rent", .outflow, 6500), salary = item("Salary", .inflow, 18000)
+        let fc = CashForecaster.forecast(start: aed(5000), items: [rent, salary],
+                                         occurrences: [occ(rent, 2026, 11, 1), occ(salary, 2026, 11, 1)],
+                                         spendableAccountIds: [], today: today, through: Fixture.date(2026, 11, 30),
+                                         payFirst: true, calendar: cal)
+        #expect(fc.lowest == aed(5000))
+        #expect(fc.firstShortfall == nil)
+        #expect(fc.days[0].low == aed(5000))
+        #expect(fc.days[0].events.map(\.name) == ["Salary", "Rent"])
+        #expect(fc.end == aed(16500))
+    }
+
     @Test("Paid, part-paid, skipped, overdue and non-spendable items")
     func whatCounts() {
         let rent = item("Rent", .outflow, 6500, account: f.current.id)

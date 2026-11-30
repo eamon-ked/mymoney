@@ -418,6 +418,10 @@ final class SettingsRecord {
     var unfinishedLoans: [UUID] = []
     /// When a statement was last imported, so a monthly reminder only comes when one is due
     var lastStatementImportAt: Date? = nil
+    /// What the person said bank messages really were, for the next one like them (JSON of [CaptureRule])
+    var captureRulesData: Data? = nil
+    /// Pay reaches the account before bills due the same day, so those bills can wait for it
+    var payBeforeBills: Bool = false
 
     init(currency: String = "AED", localeIdentifier: String = "en_AE") {
         self.currency = currency
@@ -436,6 +440,11 @@ final class SettingsRecord {
 
     var buffer: Money { Money(minorUnits: bufferMinor, currency: currency) }
     var locale: Locale { Locale(identifier: localeIdentifier) }
+
+    var captureRules: [CaptureRule] {
+        get { captureRulesData.flatMap { try? JSONDecoder().decode([CaptureRule].self, from: $0) } ?? [] }
+        set { captureRulesData = newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue) }
+    }
 }
 
 /// A Wallet card or card number the person tied to one of their accounts

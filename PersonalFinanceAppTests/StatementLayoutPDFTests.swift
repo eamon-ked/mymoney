@@ -125,7 +125,7 @@ struct StatementLayoutPDFTests {
             05/11/2026,Maji,-20.00,9580.00
             06/11/2026,Mkate,-30.00,9500.00
             """, named: "s.csv")
-        #expect(review.balanceCheck == BalanceCheck(rows: 5, addUp: 4))
+        #expect(review.balanceCheck.map { [$0.rows, $0.addUp] } == [5, 4])
         #expect(review.rows.count == 6)
     }
 
@@ -170,7 +170,7 @@ struct StatementLayoutPDFTests {
         #expect(read.map(\.description) == ["Card Purchase Card ending 1234,", "Transfer in Amina Njeri - Family support",
                                             "Bill payment Maji Safi Water Account 5567 October"])
         let layout = try #require(StatementImport.layout(in: StatementImport.csvText(grid), currency: "AED", calendar: Self.calendar))
-        #expect(layout.check == BalanceCheck(rows: 2, addUp: 2))
+        #expect(layout.check.map { [$0.rows, $0.addUp] } == [2, 2])
     }
 
     /// A PDF written out by hand the way a report server writes one: each cell's text drawn inside

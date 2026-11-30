@@ -19,17 +19,36 @@ public enum ColumnQuestion: Equatable, Sendable {
     case whichAmount([Int])
 }
 
+/// What the running balance says about one row
+public enum RowVerdict: String, Equatable, Hashable, Sendable {
+    /// The balance moved by exactly this row's amount
+    case verified
+    /// The balance moved by this amount the other way: money in read as money out, or the reverse
+    case signFlipped
+    /// Same amount and same balance as the row before: the row was read twice, often at a page break
+    case duplicate
+    /// The amount differs from the balance's move in a digit or two: misread
+    case digitsMisread
+    /// The balance moved by more than this row: a payment above it is missing
+    case missingRowBefore
+    /// Nothing to check it against: no balance on this row or the one before
+    case unverified
+}
+
 /// How many rows' amounts account for the change in the running balance
 public struct BalanceCheck: Equatable, Sendable {
     /// Rows that have a balance and one before them to compare with
     public let rows: Int
     public let addUp: Int
+    /// Each row's verdict, in the order the rows were given; empty when not worked out
+    public var verdicts: [RowVerdict] = []
 
     public var allAddUp: Bool { rows > 0 && addUp == rows }
 
-    public init(rows: Int, addUp: Int) {
+    public init(rows: Int, addUp: Int, verdicts: [RowVerdict] = []) {
         self.rows = rows
         self.addUp = addUp
+        self.verdicts = verdicts
     }
 }
 
@@ -69,7 +88,11 @@ extension StatementImport {
     /// Which column is which, from the rows under the column names
     public static func findColumns(header: [String], body: [[String]], currency: String, calendar: Calendar) -> ColumnFinding {
         let width = max(header.count, body.map(\.count).max() ?? 0)
-        let rows = body.filter { $0.contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty } }
+        // Table rows only: a heading the bank repeats on each page (no digits, in any language) or a
+        // one-cell label ("Balance carried forward 11.50") would make a money column look like words
+        let rows = body.filter { r in
+            r.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count >= 2 && r.contains { $0.contains(where: \.isNumber) }
+        }
         func cell(_ r: [String], _ c: Int) -> String { c < r.count ? r[c].trimmingCharacters(in: .whitespaces) : "" }
         func values(_ c: Int) -> [String] { rows.map { cell($0, c) }.filter { !$0.isEmpty } }
         let byName = columnsByName(header)
@@ -193,20 +216,56 @@ extension StatementImport {
 
     /// How well a balance column follows the rows' amounts, read oldest first or newest first,
     /// whichever fits more rows. `magnitude` compares sizes only, for amounts printed without a sign.
+    /// Rows without a balance between two that have one are checked together, by their sum.
+    /// Each pair is checked against the balances as printed, so one misread row is counted once.
     static func balanceFit(_ balance: [Int64?], moved: (Int) -> Int64?, magnitude: Bool) -> BalanceCheck {
         let have = balance.indices.filter { balance[$0] != nil }
-        func fit(_ pairs: [(now: Int, before: Int)]) -> BalanceCheck {
-            var addUp = 0
-            for p in pairs {
-                guard let m = moved(p.now) else { continue }
-                let change = balance[p.now]! - balance[p.before]!
-                if magnitude ? abs(change) == abs(m) : change == m { addUp += 1 }
+        func fit(_ order: [Int]) -> BalanceCheck {
+            var verdicts = Array(repeating: RowVerdict.unverified, count: balance.count)
+            var addUp = 0, judged = 0
+            for k in order.indices.dropFirst() {
+                let now = order[k], before = order[k - 1]
+                let between = now > before ? Array(before + 1 ..< now) : Array(now + 1 ..< before)
+                guard let m = moved(now) else { continue }
+                let change = balance[now]! - balance[before]!
+                // Rows in between with no balance of their own move it too
+                var extra: Int64 = 0
+                if !between.isEmpty {
+                    let others = between.compactMap(moved)
+                    guard !magnitude, others.count == between.count else { continue }
+                    extra = others.reduce(0, +)
+                }
+                judged += 1
+                let v = verdict(change: change - extra, moved: m, before: moved(before),
+                                sameBalance: balance[now] == balance[before] && between.isEmpty, magnitude: magnitude)
+                verdicts[now] = v
+                if v == .verified {
+                    addUp += 1
+                    for i in between { verdicts[i] = .verified }
+                }
             }
-            return BalanceCheck(rows: pairs.count, addUp: addUp)
+            // A balance-only line ("Balance brought forward") moves nothing, so it isn't a row to judge
+            return BalanceCheck(rows: judged, addUp: addUp, verdicts: verdicts)
         }
-        let oldestFirst = fit(zip(have.dropFirst(), have).map { ($0, $1) })
-        let newestFirst = fit(zip(have, have.dropFirst()).map { ($0, $1) })
+        let oldestFirst = fit(have)
+        let newestFirst = fit(have.reversed())
         return oldestFirst.addUp >= newestFirst.addUp ? oldestFirst : newestFirst
+    }
+
+    /// Why a row's amount does or doesn't account for the balance's move, most likely cause first
+    static func verdict(change: Int64, moved m: Int64, before: Int64?, sameBalance: Bool, magnitude: Bool) -> RowVerdict {
+        if magnitude ? abs(change) == abs(m) : change == m { return .verified }
+        if !magnitude, m != 0, change == -m { return .signFlipped }
+        if sameBalance, m != 0, let b = before, abs(b) == abs(m) { return .duplicate }
+        if differsInADigitOrTwo(abs(change), abs(m)) { return .digitsMisread }
+        return .missingRowBefore
+    }
+
+    /// Same number of digits, at most two of them different: "1,250.00" read as "1,280.00" or "1,520.00"
+    static func differsInADigitOrTwo(_ a: Int64, _ b: Int64) -> Bool {
+        let x = Array(String(a)), y = Array(String(b))
+        guard x.count == y.count, x != y else { return false }
+        return zip(x, y).filter { $0 != $1 }.count <= 2
     }
 
     /// Each row's amount. One column of amounts that are never negative, beside a balance,

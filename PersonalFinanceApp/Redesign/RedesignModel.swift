@@ -51,6 +51,8 @@ extension Redesign {
         var needsReview: Bool
         var voided: Bool
         var source: String?
+        /// Why it no longer counts, when voided: deleted, merged into another, changed…
+        var removal: LedgerStore.Removal? = nil
 
         var typeName: String {
             switch kind {
@@ -58,7 +60,7 @@ extension Redesign {
             case .income: "Income"
             case .transfer: "Transfer"
             case .debtPayment: "Card or loan payment"
-            case .openingBalance: "Starting balance"
+            case .openingBalance: "Opening balance"
             case .adjustment, .reconciliation: "Correction"
             }
         }
@@ -120,7 +122,10 @@ extension Redesign {
         var youOwe: Bool { kind == .lent && balance < 0 }
         /// What to show: people's balances are positive either way, with "Owes you" or "You owe" beside them
         var shown: Decimal { kind == .lent ? abs(balance) : balance }
-        var caption: String { isLiability ? "You owe" : kind == .lent ? (youOwe ? "You owe" : "Owes you") : "Balance" }
+        var caption: String {
+            if kind == .lent && balance == 0 { return "Nothing owed" }
+            return isLiability ? "You owe" : kind == .lent ? (youOwe ? "You owe" : "Owes you") : "Balance"
+        }
         var reference: String { number.isEmpty ? Redesign.kindName(kind) : "••\(number)" }
     }
 
@@ -188,10 +193,10 @@ extension Redesign {
 
         var label: String {
             switch self {
-            case .transaction: "Add a transaction"
-            case .account: "Add an account or a transaction"
-            case .category: "Add a category or a transaction"
-            case .bill: "Add a bill or a transaction"
+            case .transaction: "Add an item"
+            case .account: "Add an account or an item"
+            case .category: "Add a category or an item"
+            case .bill: "Add a bill or an item"
             }
         }
     }
@@ -215,6 +220,8 @@ extension Redesign {
         case importStatement(UUID?), newAccount(loan: Bool, kind: AccountKind? = nil, number: String? = nil), newCash, newCategory, editCategory(UUID), moveMoney(UUID)
         case loansInCategory(UUID), goal(UUID), reserve(UUID?, goal: Bool), goalMoney(UUID, adding: Bool)
         case payday, help, intelligence, ask, paywall(PlusFeature), billLink(UUID)
+        /// Asking someone on the free app to try Plus, at a good moment
+        case plusOffer(PlusMoment)
         /// "You owe me" from someone's reminder link
         case oweLink(OweLink)
         /// A budget someone shared, to save or ignore
@@ -230,6 +237,7 @@ extension Redesign {
     enum Page: Hashable {
         case activity, reports, forecast, profile, settings, privacy, privacyMode, help
         case capture, data, plus, categories, history, reminders, intelligenceSettings, netWorth
+        case recentlyDeleted, putRight
         case captureBank, captureApplePay, captureSiri, captureActivity
     }
 
@@ -309,6 +317,8 @@ extension Redesign {
         var draft: DraftEntry?
         /// What Help heard as the salary, picked up by Payday
         var paydaySaid: Money?
+        /// An account whose next statement import is free, to put it right after something was deleted
+        var freeImportFor: UUID?
         /// nil follows the phone; kept on this phone like Privacy Mode
         var dark: Bool? = AppModel.storedAppearance() { didSet { AppModel.storeAppearance(dark) } }
 
@@ -388,7 +398,8 @@ extension Redesign {
             var value = Cache()
             value.accounts = sortedAccounts(s.accounts).map(account)
             value.archived = s.archivedAccounts.map(account)
-            value.transactions = s.entries(includeVoided: true).map { transaction($0, in: s) }
+            let removals = store.removals()
+            value.transactions = s.entries(includeVoided: true).map { transaction($0, in: s, removal: removals[$0.id]) }
             value.bills = s.occurrences.compactMap { bill($0, in: s) }
             cache = (revision, 0, value)
             return value
@@ -457,7 +468,7 @@ extension Redesign {
             return transactions.filter { $0.accountId == accountId || $0.destinationId == accountId || posted.contains($0.id) }
         }
 
-        private func transaction(_ record: EntryRecord, in s: FinanceSnapshot) -> Transaction {
+        private func transaction(_ record: EntryRecord, in s: FinanceSnapshot, removal: LedgerStore.Removal? = nil) -> Transaction {
             let entry = record.entry
             let lines = entry.lines.compactMap { line in s.account(line.accountId).map { (record: $0, amount: line.amount) } }
             let category = lines.first { $0.record.kind.isCategory }?.record
@@ -494,12 +505,12 @@ extension Redesign {
             }
             let (symbol, tone) = category.map(Self.look) ?? (record.kind == .transfer ? ("arrow.up.arrow.down", .green)
                 : record.kind == .debtPayment ? ("creditcard", .green) : ("slider.horizontal.3", .green))
-            return Transaction(id: record.id, name: record.memo.isEmpty ? (category?.name ?? "Entry") : record.memo,
+            return Transaction(id: record.id, name: record.memo.isEmpty ? (category?.name ?? "Item") : record.memo,
                                amount: amount.decimal, flow: flow, kind: record.kind, categoryId: category?.id,
                                category: categoryNames ?? category?.name ?? (record.kind == .transfer ? "Transfer" : record.kind == .debtPayment ? "Loan or card" : "Correction"),
                                symbol: symbol, tone: tone, date: record.date, accountId: from, destinationId: to,
                                note: record.notes, occurrenceId: record.occurrenceId, needsReview: record.needsReview,
-                               voided: record.status == .void, source: record.source?.title)
+                               voided: record.status == .void, source: record.source?.title, removal: removal)
         }
 
         private func bill(_ occ: Occurrence, in s: FinanceSnapshot) -> Bill? {
@@ -545,7 +556,13 @@ extension Redesign {
 
         func categories(in month: String? = nil) -> [Category] {
             let m = month ?? self.month
-            return snapshot.expenseCategoryGroups.flatMap(\.categories).map { category($0, month: m) }
+            let shown = snapshot.expenseCategoryGroups.flatMap(\.categories)
+            let ids = Set(shown.map(\.id))
+            // A turned-off category still counts the money spent in it that month, so Budget's total
+            // matches Reports and nothing spent goes missing
+            let off = snapshot.accountRecords.filter { $0.kind == .expense && $0.archived && !$0.isTransferCategory && !ids.contains($0.id) }
+                .map { category($0, month: m) }.filter { $0.spent != 0 }
+            return shown.map { category($0, month: m) } + off
         }
 
         func category(_ id: UUID?, month: String? = nil) -> Category? {
@@ -600,6 +617,12 @@ extension Redesign {
         var reserved: Decimal {
             let s = safeToSpend
             return (s.obligationsTotal + s.reservesTotal + s.categoryReservationsTotal + s.buffer).decimal
+        }
+        /// Home's name for `reserved`, saying only what's really in it
+        var reservedLabel: String {
+            let s = safeToSpend
+            if s.categoryReservationsTotal.isPositive { return "Set aside" }
+            return s.reservesTotal.isPositive ? "For bills & savings" : "For bills"
         }
         var safe: Decimal { max(0, safeToSpend.amount?.decimal ?? 0) }
         var shortfall: Decimal { max(0, -(safeToSpend.amount?.decimal ?? 0)) }
@@ -671,7 +694,7 @@ extension Redesign {
 
         func name(of t: Transaction) -> String { hidesDetails ? t.typeName : t.name }
         func category(of t: Transaction) -> String { hidesDetails ? "Hidden" : t.category }
-        func note(of t: Transaction) -> String { hidesDetails ? "Hidden in Privacy Mode." : t.note.isEmpty ? "No note added." : t.note }
+        func note(of t: Transaction) -> String { hidesDetails ? "Note hidden." : t.note.isEmpty ? "No note added." : t.note }
 
         /// The icon a transaction shows; in Enhanced privacy only its type, never the merchant or category
         func icon(of t: Transaction) -> (String, IconBox.Tone) {
@@ -709,7 +732,34 @@ extension Redesign {
         }
 
         func open(_ sheet: Sheet) {
+            let sheet = gated(sheet)
             if self.sheet == nil { path = []; self.sheet = sheet } else { path.append(sheet) }
+        }
+
+        /// Whether the free app allows this; always true with Plus and during setup
+        func allowed(_ gate: FreeGate) -> Bool {
+            isPlus || !store.settings.onboardingDone || FreeLimits(snapshot: snapshot).allows(gate)
+        }
+
+        /// The free limits, checked where things are added or changed: past them, the paywall opens instead
+        private func gated(_ sheet: Sheet) -> Sheet {
+            let gate: FreeGate? = switch sheet {
+            case .newAccount(let loan, let kind, _): loan || kind.map { !FreeLimits.counts($0) } == true ? nil : .newAccount
+            case .newCash: .newAccount
+            case .entry(.bill), .entry(.expectedIncome): .newBill
+            case .editBill(let id): .bill(id)
+            case .importStatement(let id?), .reconcile(let id), .accountType(let id), .startingAmount(let id): .account(id)
+            default: nil
+            }
+            guard let gate, !allowed(gate) else { return sheet }
+            return .paywall(FreeLimits.feature(for: gate))
+        }
+
+        /// Opens the paywall when the free app doesn't allow this; true when it may go ahead
+        func check(_ gate: FreeGate) -> Bool {
+            if allowed(gate) { return true }
+            open(.paywall(FreeLimits.feature(for: gate)))
+            return false
         }
 
         /// Opens a Plus feature, or the paywall for it
@@ -764,6 +814,32 @@ extension Redesign {
             }
         }
 
+        /// The same, with the message worked out after the change, so it can say how things stand now
+        @discardableResult
+        func attempt(closing: Bool = true, undo: (() throws -> Void)? = nil, saying message: () -> String,
+                     _ change: () throws -> Void) -> String? {
+            do {
+                try change()
+                if closing { close() }
+                self.undo = undo
+                toast = Toast(message: message(), canUndo: undo != nil)
+                return nil
+            } catch {
+                return StoreError.from(error).errorDescription ?? error.localizedDescription
+            }
+        }
+
+        /// Home's ×, or Clear all: hides them from To do, with Undo
+        func clear(_ tasks: [HomeTask]) {
+            guard !tasks.isEmpty else { return }
+            var cleared: LedgerStore.ClearedTasks?
+            let problem = attempt(tasks.count == 1 ? "Cleared." : "To do cleared.", closing: false,
+                                  undo: { [store] in if let cleared { try store.undoClear(cleared) } }) {
+                cleared = try store.clearTasks(tasks)
+            }
+            if let problem { toast = Toast(message: problem, isError: true) }
+        }
+
         func undoLast() {
             guard let undo else { return }
             self.undo = nil
@@ -781,12 +857,17 @@ extension Redesign {
 
         /// Saves an add or edit form; returns the problem to show beside it, or nil when saved
         func save(_ form: EntryForm, replacing original: UUID? = nil) -> String? {
+            // An account past the free limit stays as it is; paying a bill still works so balances stay right
+            if form.occurrenceId == nil, let locked = [form.accountId, form.toAccountId].compactMap({ $0 }).first(where: { !allowed(.account($0)) }) {
+                _ = check(.account(locked))
+                return "The free version has \(FreePlan.accounts) accounts. Get Plus to add to \(accountLabel(locked))."
+            }
             var id: UUID?
-            let message: String = if original != nil { "Transaction updated." }
-                else if form.kind == .transfer { "Transfer recorded." }
+            let message: String = if original != nil { "Item updated." }
+                else if form.kind == .transfer { "Transfer saved." }
                 else if form.kind == .adjustment { "Balance corrected." }
-                else if form.occurrenceId != nil { "Payment recorded. Your balances are up to date." }
-                else { "Transaction saved." }
+                else if form.occurrenceId != nil { "Payment saved. Your balances are up to date." }
+                else { "Item saved." }
             let problem = attempt(message, undo: original == nil ? { [store] in if let id { try store.undoSave(form, entryId: id) } } : nil) {
                 id = try store.save(form, replacing: original)
                 if let account = form.accountId, snapshot.account(account)?.kind != .lent {
@@ -800,7 +881,7 @@ extension Redesign {
         func pay(_ bill: Bill, amount: Money, from accountId: UUID?, category: UUID?, on date: Date, key: UUID) -> String? {
             guard let accountId else { return "Choose the account it was paid from." }
             var id: UUID?
-            return attempt(bill.isIncome ? "Income recorded." : "Payment recorded. Your balances are up to date.",
+            return attempt(bill.isIncome ? "Income saved." : "Payment saved. Your balances are up to date.",
                            undo: { [store] in if let id { try store.void(id) } }) {
                 id = try store.pay(occurrenceId: bill.id, amount: amount, accountId: accountId, categoryId: category,
                                    date: date, key: key)
@@ -809,7 +890,7 @@ extension Redesign {
 
         /// Links a payment already in Activity to the bill, so it isn't counted twice
         func link(_ bill: Bill, with t: Transaction) {
-            attempt("Payment linked. No duplicate transaction created.", undo: { [store] in try store.unlink(entryId: t.id) }) {
+            attempt("Payment linked. No new payment was added.", undo: { [store] in try store.unlink(entryId: t.id) }) {
                 try store.match(occurrenceId: bill.id, entryId: t.id)
             }.map { toast = Toast(message: $0, isError: true) }
         }

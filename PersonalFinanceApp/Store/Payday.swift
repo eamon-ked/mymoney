@@ -116,9 +116,15 @@ struct PaydayPlan {
         guard amount.isPositive else { throw StoreError.invalid("Enter the salary you received.") }
         guard let accountId, let account = store.snapshot.account(accountId) else { throw StoreError.invalid("Choose the account it was paid into.") }
         var done: [String] = []
+        // A bank message already saved it: counted once, never twice
+        let already = store.unlinkedIncome(amount, into: accountId, near: occurrence?.dueDate ?? date)
 
-        if let occurrence {
+        if let occurrence, let already {
+            try store.match(occurrenceId: occurrence.id, entryId: already.id)
+        } else if let occurrence {
             try store.pay(occurrenceId: occurrence.id, amount: amount, accountId: accountId, categoryId: categoryId, date: date, key: key)
+        } else if already != nil {
+            // Already in the account; nothing to add
         } else {
             guard let category = store.snapshot.account(categoryId) else { throw StoreError.invalid("Add an income category first.") }
             try store.post(try EntryFactory.income(amount, to: account.info, category: category.info, date: date,
@@ -130,7 +136,9 @@ struct PaydayPlan {
                 done.append("Saved your salary, so next month's is expected")
             }
         }
-        done.insert("Recorded \(MoneyFormat.string(amount, dropWholeFraction: true)) salary into \(account.name)", at: 0)
+        done.insert(already != nil
+                    ? "Your \(MoneyFormat.string(amount, dropWholeFraction: true)) salary was already in \(account.name), so it's counted once"
+                    : "Added \(MoneyFormat.string(amount, dropWholeFraction: true)) salary to \(account.name)", at: 0)
 
         if choices.copyBudget, let from = budgetFrom {
             try store.copyPlan(from: from, to: store.snapshot.monthKey)

@@ -37,7 +37,7 @@ SAFE TO SPEND
 Open the app and see what you can spend until payday, this week or until the end of the month. Bills that are coming up and money set aside for goals are already taken out, so the number you see is the number you can trust.
 
 ALL YOUR ACCOUNTS
-Bank accounts, cash, savings, credit cards, loans and investments, each on its own card. See what you have, what you owe and your net worth at a glance.
+Bank accounts, cash, savings, credit cards, loans and investments, each on its own card. See what you have, what you owe and your total after debts at a glance.
 
 MONEY WITH FRIENDS
 Split a dinner, lend a friend some money or note who paid for you. Each person has a card that shows who owes whom, and only your share counts as spending.
@@ -58,19 +58,21 @@ REPORTS
 Clear charts show where your money goes each month and how your spending changes over time.
 
 APPLE INTELLIGENCE
-On supported iPhones, type "lunch 45 with Sara" and the entry is filled in for you. Ask questions about your spending and get answers in plain words. It runs on your device, so your data stays with you.
+On supported iPhones, type "lunch 45 with Sara" and the item is filled in for you. Ask questions about your spending and get answers in plain words. It runs on your device, so your data stays with you.
 
 BACKUPS AND EXPORT
-Save a full backup file wherever you like, such as the Files app or iCloud Drive, and restore it any time. Export your transactions as a CSV file.
+Save a full backup file wherever you like, such as the Files app or iCloud Drive, and restore it any time. Export your payments and income as a CSV file.
 
 PRIVATE BY DESIGN
 • Nokael Money is not a bank and isn't linked to one. It never signs in to your bank and never moves money.
-• Your data stays on your iPhone. There is no account and no server. Statements you import are read on your iPhone and never uploaded.
+• There is no account and no server. Statements you import are read on your iPhone and never uploaded.
 • We don't collect, see or share anything. No ads and no tracking.
-• Lock the app with Face ID and hide amounts with Privacy Mode.
+• Lock the app with Face ID, and hide amounts on screen.
 
 NOKAEL PLUS
-Nokael Money is free for everyday budgeting, and Free keeps the whole picture: accounts, budgets, bills, debts, safe to spend, 3 savings goals, 3 months of reports and your first statement import for each account. Nokael Plus saves you work and looks further ahead:
+Nokael Money is free for everyday budgeting. Free includes up to 3 accounts and 5 bills, plus budgets, debts, Safe to spend, 3 savings goals, 3 months of reports and your first statement import for each account. Nokael Plus saves you work and looks further ahead:
+• Unlimited accounts and bills
+• Backup files and a spreadsheet of your payments and income
 • Automatic capture of Apple Pay purchases and bank SMS alerts with Shortcuts
 • Money ahead: your balance day by day for up to 90 days
 • Pay-extra plans that show how much sooner you'd be debt-free
@@ -99,7 +101,7 @@ A whole new Nokael Money: redesigned from top to bottom to be calmer and easier 
 • Start from your bank's statement: import a CSV and your balance, pay, bills and loan payments are picked up for you
 • Money sent to or from friends stays out of your spending and income
 • A loan found in a statement is added in one tap; add what's still owed later and each payment is split into interest and principal
-• More for free: export, 3 savings goals, 3 months of reports and your first statement import for each account
+• More for free: 3 savings goals, 3 months of reports and your first statement import for each account
 ```
 
 ## App Review Information › Notes (4,000 max)

@@ -15,7 +15,8 @@ import UIKit
 /// Features that need Nokael Plus, with how the paywall introduces each
 enum PlusFeature: String, Identifiable, CaseIterable {
     // In the order the paywall lists them: automation first, then foresight and intelligence
-    case autoCapture, statementImport, appleIntelligence, moneyAhead, reports, payoffPlanner, goals, widget
+    // The free limits come first: they're what most people reach
+    case moreAccounts, moreBills, autoCapture, statementImport, appleIntelligence, moneyAhead, reports, payoffPlanner, goals, widget, exportBackup
     var id: String { rawValue }
 
     /// What the paywall lists here: the money assistant only where the AI features are offered
@@ -25,10 +26,13 @@ enum PlusFeature: String, Identifiable, CaseIterable {
 
     var title: String {
         switch self {
-        case .autoCapture: return "Automatic transaction capture"
+        case .moreAccounts: return "Unlimited accounts"
+        case .moreBills: return "Unlimited bills"
+        case .exportBackup: return "Export and backup files"
+        case .autoCapture: return "Automatic capture from Apple Pay and bank messages"
         case .statementImport: return "Unlimited statement imports"
         case .appleIntelligence: return "Unlimited money assistant"
-        case .moneyAhead: return "60-day cash flow forecast"
+        case .moneyAhead: return "Money ahead, up to 90 days"
         case .reports: return "Advanced reports and trends"
         case .widget: return "Home screen widget"
         case .goals: return "Unlimited savings goals"
@@ -38,14 +42,17 @@ enum PlusFeature: String, Identifiable, CaseIterable {
 
     var detail: String {
         switch self {
-        case .autoCapture: return "Apple Pay purchases and bank SMS alerts recorded for you, ready to check"
+        case .moreAccounts: return "Add every bank, card and cash account. Free has \(FreePlan.accounts)"
+        case .moreBills: return "Track every bill and payday. Free has \(FreePlan.bills)"
+        case .exportBackup: return "Save a backup file or a spreadsheet of your payments"
+        case .autoCapture: return "Apple Pay purchases and bank SMS alerts saved for you, ready to check"
         case .statementImport: return "Import as often as you like. The first for each account is free"
         case .appleIntelligence:
             // Only promise the cloud model where this iPhone can actually reach it
             return [.ready, .limitReached].contains(AppleIntelligence.cloudStatus)
                 ? "Ask as much as you like, answered by Apple's larger cloud model. Free has \(FreePlan.askPerMonth) questions a month"
                 : "Ask as much as you like and add from a sentence. Free has \(FreePlan.askPerMonth) questions a month"
-        case .moneyAhead: return "Your balance day by day for the next 60 days"
+        case .moneyAhead: return "Your balance day by day for up to 90 days"
         case .reports: return "Every month, and six months side by side. Free has the last \(FreePlan.reportMonths)"
         case .widget: return "Safe to spend and the next bills at a glance"
         case .goals: return "Save for as many things as you like. Free has \(FreePlan.goals)"
@@ -55,6 +62,9 @@ enum PlusFeature: String, Identifiable, CaseIterable {
 
     var symbol: String {
         switch self {
+        case .moreAccounts: return "building.columns"
+        case .moreBills: return "doc.text"
+        case .exportBackup: return "externaldrive"
         case .autoCapture: return "wallet.pass"
         case .statementImport: return "square.and.arrow.down"
         case .appleIntelligence: return "sparkles"
@@ -100,6 +110,15 @@ final class PlusStore {
     private(set) var confirmedUntil: Date? = UserDefaults.standard.object(forKey: "plusConfirmedUntil") as? Date
 
     var isPlus: Bool { forced || !owned.isEmpty || (confirmedUntil.map { $0 > Date() } ?? false) }
+
+    /// For work done without the app open (reminders): Plus as last confirmed, and the debug switch
+    nonisolated static var lastKnownPlus: Bool {
+        let defaults = UserDefaults.standard
+        #if DEBUG
+        if defaults.bool(forKey: "debugForcePlus") || CommandLine.arguments.contains("-plus") { return true }
+        #endif
+        return (defaults.object(forKey: "plusConfirmedUntil") as? Date).map { $0 > Date() } ?? false
+    }
 
     /// The plan that's active, for Settings
     var currentPlan: String? {

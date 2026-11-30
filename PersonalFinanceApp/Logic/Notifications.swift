@@ -177,7 +177,10 @@ enum Notifications {
         let hour = hour
         let cal = s.calendar
         var all: [PlannedNotice] = []
-        all += s.billNotices(hour: hour, now: now)
+        // Bills past the free limit stay in the numbers but don't remind
+        let locked = PlusStore.lastKnownPlus || !s.settings.onboardingDone ? [] : FreeLimits(snapshot: s).lockedBills
+        let lockedOccurrences = Set(s.occurrences.filter { locked.contains($0.itemId) }.map(\.id.uuidString))
+        all += s.billNotices(hour: hour, now: now).filter { n in !lockedOccurrences.contains { n.id.contains($0) } }
         all += NotificationPlanner.trials(items: s.items, occurrences: s.occurrences, trialIds: s.trialItemIds, now: now, hour: hour, calendar: cal)
         if let short = NotificationPlanner.runningShort(s.cashForecast(days: 14), now: now, hour: hour, calendar: cal) { all.append(short) }
         if let pay = NotificationPlanner.payday(items: s.items, occurrences: s.occurrences, now: now, hour: hour, calendar: cal) { all.append(pay) }
@@ -296,28 +299,28 @@ enum Notifications {
             content.threadIdentifier = "warnings"
         case .payday:
             content.title = String(localized: "Payday")
-            content.body = String(localized: "Has \(notice.name) arrived? Tap to record it and plan the month.")
+            content.body = String(localized: "Has \(notice.name) arrived? Tap to add it and plan the month.")
             content.threadIdentifier = "reminders"
         case .backup:
             content.title = String(localized: "Time for a backup")
             if let last = notice.date {
                 let days = s.calendar.dateComponents([.day], from: last, to: notice.fireDate).day ?? 30
-                content.body = String(localized: "Your last backup was \(days) days ago. Your records only live on this phone.")
+                content.body = String(localized: "Your last backup was \(days) days ago. Save a new one to keep what you've added since.")
             } else {
-                content.body = String(localized: "Your records only live on this phone. Save a backup so you can't lose them.")
+                content.body = String(localized: "You haven't saved a backup yet. Save one so you don't lose what you've added.")
             }
             content.threadIdentifier = "reminders"
         case .setUp:
             content.title = String(localized: "Finish setting up")
             content.body = switch notice.id {
-            case "setUp-payday": String(localized: "Add your payday for a truer Safe to Spend.")
-            case "setUp-bills": String(localized: "Add your bills so they're held back from Safe to Spend.")
+            case "setUp-payday": String(localized: "Add your payday for a truer Safe to spend.")
+            case "setUp-bills": String(localized: "Add your bills so they're held back from Safe to spend.")
             default: String(localized: "\(notice.name) still needs what's owed on it.")
             }
             content.threadIdentifier = "reminders"
         case .statement:
             content.title = String(localized: "Import \(monthName)'s statement")
-            content.body = String(localized: "It catches anything that wasn't recorded along the way.")
+            content.body = String(localized: "It catches anything you didn't add along the way.")
             content.threadIdentifier = "reminders"
         case .friend:
             content.title = show && amount != nil ? String(localized: "\(notice.name) owes you \(amount!)")

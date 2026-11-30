@@ -114,7 +114,7 @@ extension Redesign {
                     app.draft = draft
                     app.open(.entry(.expense))
                 case .payday: app.go(.home); app.open(.payday)
-                case .forecast: app.go(.home); app.show(.forecast)
+                case .forecast: app.go(.home); app.show(.forecast, needs: .moneyAhead)
                 case .backup: app.go(.more); app.show(.data)
                 case .importStatement: app.go(.accounts); app.open(.importStatement(nil))
                 case .person(let id): app.open(.account(id))
@@ -155,12 +155,16 @@ extension Redesign {
     /// Home's one-row header: the greeting and name on the left, Intelligence and Help on the right, the date beneath
     struct HomeHeader: View {
         @Environment(AppModel.self) private var app
+        @Environment(\.dynamicTypeSize) private var typeSize
 
         var body: some View {
+            // At the largest text sizes the buttons go beneath the greeting, so the greeting keeps the full width
+            let row = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
             // Redrawn each minute so the greeting and date turn over on their own
             TimelineView(.everyMinute) { context in
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 12) {
+                    row {
                         VStack(alignment: .leading, spacing: 1) {
                             let name = app.holder.trimmingCharacters(in: .whitespaces)
                             let greeting = app.greeting(at: context.date)
@@ -173,7 +177,7 @@ extension Redesign {
                         }
                         .accessibilityElement(children: .combine)
                         .accessibilityAddTraits(.isHeader)
-                        Spacer(minLength: 8)
+                        if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
                         HStack(spacing: 8) {
                             Button { app.open(.intelligence) } label: {
                                 HStack(spacing: 6) {
@@ -217,36 +221,59 @@ extension Redesign {
 
     struct TabHeader: View {
         @Environment(AppModel.self) private var app
+        @Environment(\.dynamicTypeSize) private var typeSize
 
         var body: some View {
-            HStack(alignment: .top) {
-                HStack(spacing: 6) {
-                    if app.tab == .budget {
-                        Button { withAnimation { app.tab = .home } } label: {
-                            Image(systemName: "chevron.left").font(.title3.weight(.light)).frame(width: 32, height: 32)
+            Group {
+                if typeSize.isAccessibilitySize {
+                    // At the largest text sizes the privacy badge gets its own line, so the title never breaks inside a word
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .top) {
+                            title
+                            Spacer(minLength: 8)
+                            reports
                         }
-                        .accessibilityLabel("Home")
+                        if app.isEnhanced { PrivacyBadge() }
                     }
-                    Text(app.tab.rawValue)
-                        .rdText(.title)
-                        .accessibilityAddTraits(.isHeader)
-                }
-                Spacer()
-                PrivacyBadge().frame(minHeight: 44)
-                // Adding lives on the floating +, so only Budget keeps a button here: Reports, to see the plan against what was spent
-                if app.tab == .budget {
-                    Button { app.show(.reports) } label: {
-                        Image(systemName: "chart.bar").font(.title3.weight(.light)).frame(width: 44, height: 44)
+                } else {
+                    HStack(alignment: .top) {
+                        title
+                        Spacer()
+                        PrivacyBadge().frame(minHeight: 44)
+                        reports
                     }
-                    .foregroundStyle(Theme.primary)
-                    .accessibilityLabel("Reports")
-                    .accessibilityIdentifier("budgetReports")
                 }
             }
             .frame(minHeight: 44)
             .padding(.horizontal, 24)
             .padding(.top, 12)
             .padding(.bottom, 18)
+        }
+
+        private var title: some View {
+            HStack(spacing: 6) {
+                if app.tab == .budget {
+                    Button { withAnimation { app.tab = .home } } label: {
+                        Image(systemName: "chevron.left").font(.title3.weight(.light)).frame(width: 32, height: 32)
+                    }
+                    .accessibilityLabel("Home")
+                }
+                Text(app.tab.rawValue)
+                    .rdText(.title)
+                    .accessibilityAddTraits(.isHeader)
+            }
+        }
+
+        /// Adding lives on the floating +, so only Budget keeps a button here: Reports, to see the plan against what was spent
+        @ViewBuilder private var reports: some View {
+            if app.tab == .budget {
+                Button { app.show(.reports) } label: {
+                    Image(systemName: "chart.bar").font(.title3.weight(.light)).frame(width: 44, height: 44)
+                }
+                .foregroundStyle(Theme.primary)
+                .accessibilityLabel("Reports")
+                .accessibilityIdentifier("budgetReports")
+            }
         }
     }
 

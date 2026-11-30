@@ -19,13 +19,15 @@ extension Redesign {
     struct ShareMonth: View {
         let recap: MonthRecap
         let monthName: String
+        /// The month just ended, shared while the page shows the month still going
+        var isLastMonth = false
         @AppStorage("sharedRecap") private var sharedRecap = false
 
         var body: some View {
             let image = MonthRecapCard(recap: recap, monthName: monthName).image()
             ShareLink(item: image, subject: Text("My \(monthName)"), message: Text(message),
                       preview: SharePreview("My \(monthName) with Nokael Money", image: image)) {
-                Label("Share my \(monthName)", systemImage: "square.and.arrow.up")
+                Label(isLastMonth ? "Share last month (\(monthName))" : "Share my \(monthName)", systemImage: "square.and.arrow.up")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(QuietButtonStyle())

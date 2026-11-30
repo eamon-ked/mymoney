@@ -204,6 +204,45 @@ struct MessageJoinTests {
         #expect(posted.count == 1 && posted.first?.kind == .transfer)
     }
 
+    /// Money lent to a person isn't a move between your accounts: undoing it says whose loan it was,
+    /// so nobody turns a loan into spending by tapping a button that seemed to mean something else
+    @Test func undoingALoanToAPersonSaysWhoseLoanItWas() async throws {
+        let out = await run("AED 200.00 was debited from your account XXX730001 towards transfer. Available balance is AED 4,800.00.")
+        guard case .saved(let outId)? = out.outcome else { Issue.record("\(out.trace.steps)"); return }
+        let person = try store.lentAccount(named: "Samira")
+        let lent = try store.change(outId, to: .lending(person: person.id))
+        #expect(store.snapshot.balance(person.id) == Self.aed(200))
+        _ = try store.unpairTransfer(lent)
+        let said = store.auditTrail.first { $0.action == "entry.unpaired" }?.summary ?? ""
+        #expect(said.hasSuffix("is no longer money lent to Samira"), "\(said)")
+    }
+
+    /// A bank message with no shop name is saved under its category's name. Made a move to savings,
+    /// it's named for where the money went, not "Other spending"
+    @Test func aMoveNamedOnlyByItsCategoryIsNamedForWhereTheMoneyWent() async throws {
+        let category = try #require(store.snapshot.accountRecords.first { $0.kind == .expense })
+        let spent = try EntryFactory.expense(Self.aed(1000), from: main.info, category: category.info, date: now,
+                                             memo: category.name, key: UUID())
+        let id = try store.postCaptured(spent, source: .sms, cardHint: nil, needsReview: false)
+        let moved = try store.recordAsTransfer(id, other: savings.id)
+        #expect(store.entryRecord(moved)?.memo == "To Savings")
+        // A real name is kept
+        let named = try EntryFactory.expense(Self.aed(20), from: main.info, category: category.info, date: now,
+                                             memo: "Rent share", key: UUID())
+        let namedId = try store.postCaptured(named, source: .sms, cardHint: nil, needsReview: false)
+        #expect(store.entryRecord(try store.recordAsTransfer(namedId, other: savings.id))?.memo == "Rent share")
+    }
+
+    /// A person's starting balance can be "you owe them", and fixing it keeps that way round
+    @Test func aPersonsStartingBalanceCanBeWhatYouOweThem() throws {
+        let person = try store.createAccount(name: "Sam", kind: .lent, opening: Self.aed(-200), openingDate: now)
+        #expect(store.snapshot.balance(person.id) == Self.aed(-200))
+        try store.correctOpeningBalance(person.id, to: Self.aed(-150))
+        #expect(store.snapshot.balance(person.id) == Self.aed(-150))
+        try store.correctOpeningBalance(person.id, to: .zero("AED"))
+        #expect(store.snapshot.balance(person.id) == .zero("AED"))
+    }
+
     @Test func clearingRecordsKeepsEntries() async throws {
         _ = await run(viaApp)
         try store.clearCaptureTraces()

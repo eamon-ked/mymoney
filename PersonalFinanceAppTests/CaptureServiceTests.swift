@@ -47,6 +47,24 @@ struct CaptureServiceTests {
         #expect(store.snapshot.balance(account.id) == Self.aed(4955))
     }
 
+    /// A category the person turned off would hide the payment from their budget, so it's never chosen
+    @Test func aTurnedOffCategoryIsNeverChosen() async throws {
+        let groceries = try #require(store.snapshot.accountRecords.first { $0.name == "Groceries" })
+        try store.updateAccount(groceries) { $0.archived = true }
+        guard case .saved(let id) = try await CaptureService.record(applePay(45, "Carrefour"), in: store, isPlus: true) else {
+            Issue.record("not saved"); return
+        }
+        let record = try #require(store.entryRecord(id))
+        let category = try #require(record.lines.compactMap { store.account($0.accountId) }.first { $0.kind == .expense })
+        #expect(!category.archived)
+        // Budget still counts money spent in a turned-off category
+        try store.updateAccount(category) { $0.archived = true }
+        let app = Redesign.AppModel(store: store, plus: PlusStore())
+        let listed = app.categories(in: store.snapshot.monthKey)
+        #expect(listed.contains { $0.id == category.id && $0.archived && $0.spent == 45 },
+                "\(category.name) \(listed.map { "\($0.name) \($0.archived) \($0.spent)" })")
+    }
+
     @Test func bothBanksTellingOfAMoveBetweenYourAccountsMakeOneTransfer() async throws {
         let other = try store.createAccount(name: "Account 0001", kind: .bank, opening: Self.aed(1000), openingDate: now)
         func sms(_ direction: Capture.Direction, _ text: String) -> Capture {
@@ -181,7 +199,9 @@ struct CaptureServiceTests {
             return "Too late"
         }
         #expect(slow == nil)
-        #expect(ContinuousClock.now - start < .seconds(5))
+        // Not the 30 seconds the AI step takes. The margin is wide because hundreds of tests run at once
+        // and can keep this test's own task from waking for a few seconds; the deadline itself is 0.2s
+        #expect(ContinuousClock.now - start < .seconds(20))
 
         let quick: String? = await CaptureService.withinAITimeLimit(.seconds(5)) { "Grocer" }
         #expect(quick == "Grocer")

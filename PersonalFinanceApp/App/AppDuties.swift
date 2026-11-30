@@ -27,13 +27,17 @@ struct AppDuties: ViewModifier {
             .onAppear {
                 store.extendSchedules()
                 store.pairOwnTransfers()
+                store.saveTodaysCopy()
                 #if DEBUG
                 // Capture helper: -captureSMS "<message>" and -captureApplePay "card|merchant|amount"
                 Task { await debugCaptures() }
                 #endif
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { store.extendSchedules() }
+                if phase == .active {
+                    store.extendSchedules()
+                    store.saveTodaysCopy()
+                }
                 if phase == .background { BackgroundRefresh.schedule() }
             }
     }
@@ -49,6 +53,14 @@ struct AppDuties: ViewModifier {
             let interest = DebtCalculator.monthlyInterest(owed: owed, annualRateBps: loan.debtRateBps ?? 500)
             _ = try? store.payDebt(loan.id, from: bank.id, amount: Money(1500, currency: store.currency), interest: interest,
                                    fees: .zero(store.currency), date: store.now(), key: UUID())
+        }
+        // Recovery helper: -deleteRecent <n> deletes the newest n spending entries, to try putting them back
+        if case let count = defaults.integer(forKey: "deleteRecent"), count > 0, store.restorableEntries.isEmpty {
+            let s = store.snapshot
+            // From the first account the bank check lists, so that check can find them
+            if let account = s.accounts.first(where: { ![.lent, .loan, .investment, .otherAsset].contains($0.kind) }) {
+                for record in s.entries(touching: account.id).filter({ $0.kind == .expense }).prefix(count) { try? store.void(record.id) }
+            }
         }
         // Notification helper: -notifyIn <seconds> sends the next planned notices that soon, to see how they look
         if case let seconds = defaults.integer(forKey: "notifyIn"), seconds > 0 {

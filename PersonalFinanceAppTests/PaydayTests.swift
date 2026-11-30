@@ -94,6 +94,30 @@ struct PaydayTests {
         #expect(preview.obligationsTotal == sts.obligationsTotal)
     }
 
+    @Test func payThatComesFirstLetsPaydayBillsWait() throws {
+        let payday = LedgerStoreTests.date(2026, 10, 27)
+        try store.savePlannedItem(PlannedItem(name: "Salary", direction: .inflow, amount: Self.aed(20000),
+                                              schedule: Schedule(start: payday, frequency: .monthly(every: 1)),
+                                              accountId: bank.id, categoryId: category("Salary").id))
+        try store.savePlannedItem(PlannedItem(name: "Rent", direction: .outflow, amount: Self.aed(1500),
+                                              schedule: Schedule(start: payday, frequency: .monthly(every: 1)),
+                                              accountId: bank.id))
+        // Careful by default: rent goes out before pay, so the day dips below zero
+        #expect(store.snapshot.cashForecast(days: 5).days.first { $0.low.isNegative } != nil)
+
+        try store.updateSettings { $0.payBeforeBills = true }
+        let sts = store.snapshot.safeToSpend()
+        #expect(!sts.obligations.contains { $0.label == "Rent" })
+        #expect(sts.amount == Self.aed(1100) - store.snapshot.settings.buffer)
+        let forecast = store.snapshot.cashForecast(days: 5)
+        #expect(forecast.days.allSatisfy { !$0.low.isNegative })
+        #expect(forecast.firstShortfall == nil)
+
+        // Kept in backups
+        let dto = SettingsDTO(store.settings)
+        #expect(dto.payBeforeBills == true)
+    }
+
     @Test func movingRentsDueDateMovesTheUnpaidOnes() throws {
         var rent = PlannedItem(name: "Rent", direction: .outflow, amount: Self.aed(800),
                                schedule: Schedule(start: today, frequency: .monthly(every: 1)), accountId: bank.id)

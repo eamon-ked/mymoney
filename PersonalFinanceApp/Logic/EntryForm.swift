@@ -139,7 +139,7 @@ struct EntryForm {
                 }
             }
             let delta = amount - recorded
-            guard !delta.isZero else { throw StoreError.invalid("That's already the recorded balance.") }
+            guard !delta.isZero else { throw StoreError.invalid("That's already the balance in the app.") }
             entry = try EntryFactory.adjustment(delta, account: account, equity: equity, date: date, reason: reason, key: key)
         }
         entry.occurrenceId = occurrenceId

@@ -16,7 +16,7 @@ struct ColumnFinderTests {
         """
         let layout = try #require(StatementImport.layout(in: csv, currency: "KES", calendar: calendar))
         #expect(layout.guess == StatementColumns(date: 1, description: 2, amount: 3, balance: 4))
-        #expect(layout.check == BalanceCheck(rows: 2, addUp: 2))
+        #expect(layout.check.map { [$0.rows, $0.addUp] } == [2, 2])
         let rows = try StatementImport.read(csv, currency: "KES", calendar: calendar)
         #expect(rows.map(\.description) == ["Naivas Westlands", "Salary Ndovu Ltd", "Kenya Power"])
     }
@@ -50,7 +50,7 @@ struct ColumnFinderTests {
         let b = try #require(StatementImport.balances(in: csv, currency: "KES", calendar: calendar))
         #expect(b.opening == kes("0"))
         #expect(b.closing == kes("9100"))
-        #expect(StatementImport.balanceCheck(csv, currency: "KES", calendar: calendar) == BalanceCheck(rows: 3, addUp: 3))
+        #expect(StatementImport.balanceCheck(csv, currency: "KES", calendar: calendar).map { [$0.rows, $0.addUp] } == [3, 3])
     }
 
     @Test func monthFirstDatesAreReadFromTheDatesThemselves() throws {

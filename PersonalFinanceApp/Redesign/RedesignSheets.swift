@@ -43,7 +43,7 @@ extension Redesign {
             switch sheet {
             case .breakdown: "Safe to spend"
             case .whatHappened: "What happened?"
-            case .review: "Check automatic entries"
+            case .review: "Check automatic items"
             case .schedules: "Regular bills and income"
             case .entry(.expense): "Add expense"
             case .entry(.income): "Add income"
@@ -51,7 +51,7 @@ extension Redesign {
             case .entry(.adjustment): "Fix a balance"
             case .entry(.bill): "Add bill"
             case .entry(.expectedIncome): "Expected income"
-            case .editEntry: "Edit transaction"
+            case .editEntry: "Edit item"
             case .splitEntry: "Split it with others"
             case .editBill: "Edit"
             case .account(let id): app.accountLabel(id)
@@ -59,14 +59,14 @@ extension Redesign {
             case .bill(let id): app.bill(id).map { app.name(of: $0) } ?? "Bill details"
             case .link: "Link a payment"
             case .billLink: "Is this the payment?"
-            case .transaction: "Transaction details"
+            case .transaction: "Item details"
             case .payDebt(let id, _): "Pay \(app.accountLabel(id))"
             case .editDebtPayment: "Edit payment"
             case .entryAsDebtPayment: "Card or loan payment"
             case .debtTerms: "Rate and payment"
             case .reconcile: "Check the balance"
             case .accountType: "Change type"
-            case .startingAmount: "Starting balance"
+            case .startingAmount: "Opening balance"
             case .finishLoan: "Finish your loan"
             case .oweLink: "Add what you owe"
             case .budgetLink: "A shared budget"
@@ -87,13 +87,13 @@ extension Redesign {
             case .moveMoney: "Move money"
             case .loansInCategory: "Loans in this category"
             case .goal(let id): app.hidesDetails ? "Goal" : app.snapshot.reserves.first { $0.id == id }?.name ?? "Goal"
-            case .reserve(let id, let goal): id == nil ? (goal ? "New savings goal" : "Put money aside") : goal ? "Edit goal" : "Money put aside"
+            case .reserve(let id, let goal): id == nil ? (goal ? "New savings goal" : "Put money aside") : goal ? "Edit goal" : "Savings"
             case .goalMoney(_, let adding): adding ? "Add money" : "Take money out"
             case .payday: "Payday"
             case .help: "Help & support"
             case .intelligence: "Apple Intelligence"
             case .ask: "Ask about your money"
-            case .paywall: "Nokael Plus"
+            case .paywall, .plusOffer: "Nokael Plus"
             }
         }
 
@@ -143,7 +143,18 @@ extension Redesign {
             case .help: HelpPage()
             case .intelligence: IntelligencePage()
             case .ask: AskPage()
-            case .paywall(let feature): PaywallPage(feature: feature)
+            case .paywall(let feature): PaywallPage(feature: feature, headline: Self.limitHeadline(feature))
+            case .plusOffer(let moment): PaywallPage(feature: moment.feature, headline: moment.headline)
+            }
+        }
+
+        /// A limit reached says so plainly
+        static func limitHeadline(_ feature: PlusFeature) -> String? {
+            switch feature {
+            case .moreAccounts: "The free version has \(FreePlan.accounts) accounts. Get Plus to add more."
+            case .moreBills: "The free version has \(FreePlan.bills) bills. Get Plus to add more."
+            case .exportBackup: "Backup and export files come with Plus."
+            default: nil
             }
         }
     }
@@ -351,7 +362,15 @@ extension Redesign {
         /// The pills set the app's period, so Home shows the same figure
         private var period: Binding<String> {
             Binding(get: { app.safePeriod.title },
-                    set: { title in app.safePeriod = SafePeriod.allCases.first { $0.title == title } ?? .untilPayday })
+                    set: { title in
+                        let chosen = SafePeriod.allCases.first { $0.title == title } ?? .untilPayday
+                        // "A date" starts at the usual end, not today: a period that ends today counts
+                        // none of the bills due in the next few days, yet would say they're covered
+                        if chosen == .date, app.safePeriodDate < app.snapshot.endOfDay(app.today) {
+                            app.safePeriodDate = SafePeriod.defaultDate(in: app.snapshot)
+                        }
+                        app.safePeriod = chosen
+                    })
         }
 
         var body: some View {
@@ -364,7 +383,9 @@ extension Redesign {
             Pills(options: SafePeriod.allCases.map(\.title), selection: period).padding(.top, 16)
             if app.safePeriod == .date {
                 Field(label: "Through") {
-                    DatePicker("", selection: $app.safePeriodDate, in: app.today..., displayedComponents: .date).labelsHidden()
+                    DatePicker("", selection: $app.safePeriodDate,
+                               in: (app.snapshot.calendar.date(byAdding: .day, value: 1, to: app.today) ?? app.today)...,
+                               displayedComponents: .date).labelsHidden()
                 }
                 .padding(.top, 12)
             }
@@ -380,7 +401,7 @@ extension Redesign {
                 if result.amount != nil && !app.hidesAmounts {
                     ListenButton(text: short > 0
                         ? "You need \(app.money(short)) more to pay your bills \(app.shortByLabel). Nothing is safe to spend for now."
-                        : "You can safely spend \(app.money(safe)) \(app.safePeriodLabel). Money for your bills and payments is already kept back.")
+                        : "You can safely spend \(app.money(safe)) \(app.safePeriodLabel). Money for your bills and payments is already set aside.")
                         .padding(.top, 4)
                 }
             }
@@ -395,13 +416,13 @@ extension Redesign {
                     DetailRow(label: app.accountLabel(item.sourceIds.first), value: app.money(item.amount))
                     Redesign.hairline
                 }
-                DetailRow(label: "Total cash", value: app.money(result.spendableTotal))
+                DetailRow(label: "Money you have", value: app.money(result.spendableTotal))
                 Redesign.hairline
                 DetailRow(label: "Minus bills and payments not paid yet", value: app.money(result.obligationsTotal))
                 lines(result.obligations)
                 if !result.reserves.isEmpty {
                     Redesign.hairline
-                    DetailRow(label: "Minus money put aside", value: app.money(result.reservesTotal))
+                    DetailRow(label: "Minus money set aside", value: app.money(result.reservesTotal))
                     lines(result.reserves)
                 }
                 if !result.categoryReservations.isEmpty {
@@ -411,25 +432,39 @@ extension Redesign {
                 }
                 if result.buffer.isPositive {
                     Redesign.hairline
-                    DetailRow(label: "Minus extra money kept back", value: app.money(result.buffer))
+                    DetailRow(label: "Minus extra money to keep", value: app.money(result.buffer))
                 }
                 Redesign.hairline
                 DetailRow(label: "Money you still need", value: app.money(short))
             }
 
-            Field(label: "Extra money kept back (every time)") {
+            Field(label: "Keep this much extra each time") {
                 TextField("0", text: $bufferText).keyboardType(.decimalPad)
                     .onSubmit(saveBuffer)
             }
             .padding(.top, 20)
             .onChange(of: bufferText) { saveBuffer() }
 
+            // Only asked when a bill shares a day with pay, or to turn it back off
+            if app.store.settings.payBeforeBills || result.obligations.contains(where: { $0.detail == "Due on payday" }) {
+                Toggle(isOn: Binding(get: { app.store.settings.payBeforeBills },
+                                     set: { on in try? app.store.updateSettings { $0.payBeforeBills = on } })) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("My pay arrives before bills on payday").rdText(.detail)
+                        Text("Bills due on payday wait for your pay. Leave this off if your pay may arrive later that day.")
+                            .rdText(.caption).foregroundStyle(Theme.muted)
+                    }
+                }
+                .tint(Theme.primary).padding(.top, 16)
+                .accessibilityIdentifier("payBeforeBills")
+            }
+
             Button { app.open(.reserve(nil, goal: false)) } label: { Label("Put money aside", systemImage: "lock") }
                 .buttonStyle(QuietButtonStyle()).padding(.top, 16)
 
             projection.padding(.top, 20)
 
-            Redesign.footnote("Loans are not cash, so they are not counted. Your budget is a plan, so it is not taken away a second time.")
+            Redesign.footnote("Loans aren't cash, so they aren't included in Safe to spend. Your ordinary budget isn't taken off again. Only categories you've chosen to keep aside are taken off.")
                 .padding(.vertical, 20)
             Button { app.go(.bills) } label: { HStack { Text("See your bills"); Image(systemName: "arrow.right") } }
                 .buttonStyle(PrimaryButtonStyle())
@@ -506,7 +541,7 @@ extension Redesign {
             let bills = app.bills.filter { $0.isOpen && $0.due <= end }.prefix(6)
             VStack(spacing: 10) {
                 if let salary {
-                    choice("I got my \(app.hidesDetails ? "salary" : salary.name.lowercased())", "Record pay, plan the month and fill goals",
+                    choice("I got my \(app.hidesDetails ? "salary" : salary.name.lowercased())", "Add pay, plan the month and fill goals",
                            "arrow.down.left", id: "add-I got my salary") { app.open(.payday) }
                 }
                 choice("I spent money", "A purchase, a meal, a bill paid by card", "basket", warm: true, id: "add-I spent money") {

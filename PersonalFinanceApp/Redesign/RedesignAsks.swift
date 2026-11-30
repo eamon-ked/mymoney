@@ -32,6 +32,14 @@ extension Redesign {
 
         private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
 
+        private var plusUsage: PlusAsks.Usage {
+            let s = app.snapshot
+            let own = s.entryRecords.filter { $0.status == .posted && $0.kind != .openingBalance }
+            let firstUse = (s.accounts.map(\.createdAt) + own.map(\.createdAt)).min()
+            return PlusAsks.Usage(isPlus: app.isPlus, setUp: s.settings.onboardingDone, firstUse: firstUse,
+                                  entries: own.count, lastImport: s.settings.lastStatementImportAt)
+        }
+
         private var calm: Bool { !quiet && app.tab == .home && app.sheet == nil && app.pages.isEmpty && !app.actionsOpen }
 
         private func check() async {
@@ -42,7 +50,23 @@ extension Redesign {
             #endif
             if ask == nil {
                 let automated = CommandLine.arguments.contains("-uiTesting") || CommandLine.arguments.contains("-demoData")
-                guard !automated else { return }
+                #if DEBUG
+                let forcedOffer = CommandLine.arguments.contains("-askPlus")
+                #else
+                let forcedOffer = false
+                #endif
+                guard !automated || forcedOffer else { return }
+                // Plus comes first; the rating and friend asks wait for a day without it
+                let usage = plusUsage
+                if let moment = forcedOffer ? .afterSetup : PlusAsks.next(usage, memory: PlusAskMemory.memory, now: .now) {
+                    guard calm else { return }
+                    try? await Task.sleep(for: .seconds(2))
+                    guard !Task.isCancelled, calm else { return }
+                    if !forcedOffer { PlusAskMemory.shown(moment, usage: usage) }
+                    app.open(.plusOffer(moment))
+                    return
+                }
+                guard !PlusAskMemory.shownToday() else { return }
                 ask = GentleAsks.next(usage: GentleAsks.usage(app.snapshot.entryRecords), history: GentleAskMemory.history,
                                       version: version, now: .now)
             }

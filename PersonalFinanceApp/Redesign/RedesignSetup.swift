@@ -253,8 +253,8 @@ extension Redesign {
         var body: some View {
             StepPage(title: app.accounts.isEmpty ? "Add your main account" : "Add another account",
                      detail: cash ? "How much cash do you have on you now?"
-                        : typing ? "How much money is in this account now? Look in your bank app. You can change it later."
-                        : "Bring in a bank statement. The app then starts from your bank's own balance, with your recent spending already in.") {
+                        : typing ? "How much is in this account now? Check your bank app, or count your cash."
+                        : "Or bring in a bank statement. It brings in your recent activity and starts the account from the statement's balance.") {
                 VStack(alignment: .leading, spacing: 16) {
                     Picker("Kind", selection: $cash) {
                         Text("Bank account").tag(false)
@@ -278,7 +278,7 @@ extension Redesign {
                                 .accessibilityIdentifier("startPreview")
                         }
                     } else {
-                        Redesign.footnote("Download it from your bank's app or website as CSV (sometimes called Excel), and save it to Files.")
+                        Redesign.footnote("Download it from your bank as CSV or Excel, and save it to Files.")
                     }
                     Problem(text: problem)
                 }
@@ -364,7 +364,7 @@ extension Redesign {
         var body: some View {
             let balance = accountId.map { app.snapshot.balance($0) } ?? .zero(app.currency)
             StepPage(title: "Does your bank app show \(app.money(balance))?",
-                     detail: "That's where your statement ends. Card payments still on hold, or anything since, can make your bank app show a different amount.") {
+                     detail: "That's where your statement ends. Card payments on hold, or anything since then, can make your bank app show a different amount.") {
                 if different {
                     VStack(alignment: .leading, spacing: 16) {
                         AmountBox(label: "What your bank app shows now", text: $amount, identifier: "bankBalance", keyboardDone: false)
@@ -473,7 +473,7 @@ extension Redesign {
                 point("plus", "The + at the bottom right",
                       "Add money spent or received, a transfer, or tap More… when you're not sure what to choose.")
                 point("leaf", "Safe to spend, on Home",
-                      "What you can spend until payday after bills and plans. Tap it to see how it's worked out.")
+                      "What you can spend until payday, after bills and money set aside. Tap it to see how.")
                 point("questionmark", "Help, at the top of Home",
                       "Stuck? Type your question or just what happened, like “I got my salary”.")
                 Spacer()

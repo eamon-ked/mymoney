@@ -54,8 +54,10 @@ enum StatementPDF {
         /// Share of rows that follow the running balance, for each way of reading (0 to 1)
         var textShare: Double?
         var drawnShare: Double?
+        var scannedShare: Double?
         var textRows = 0
         var drawnRows = 0
+        var scannedRows = 0
         var scannedTables = 0
         /// The table's column names and where each sits across the page, from the first page that has them
         var columns: [(name: String, minX: Int, maxX: Int)] = []
@@ -93,24 +95,30 @@ enum StatementPDF {
             }
             return grid
         }
-        var fromText = await table { textLines(on: $0) }
+        let fromText = await table { textLines(on: $0) }
         trace?.textRows = max(0, fromText.count - 1)
         trace?.method = "text"
         // PDFKit mixes up the letters of some statements. Where the rows don't follow their own running
         // balance, the page's drawing instructions are read instead, and kept when they do add up.
         let asRead = balanceShare(fromText)
         trace?.textShare = asRead
+        // Every reading is judged the same way: the most rows its own running balance proves, then the most rows
+        var best = (grid: fromText, score: score(fromText))
         if asRead < 0.95 {
             let drawn = await table { StatementPDFDrawn.textLines(on: $0) }
-            let asDrawn = balanceShare(drawn)
-            trace?.drawnShare = asDrawn
+            let asDrawn = score(drawn)
+            trace?.drawnShare = asDrawn.share
             trace?.drawnRows = max(0, drawn.count - 1)
-            if drawn.count > 1, asDrawn >= 0.9, asDrawn > asRead { fromText = drawn; trace?.method = "drawn" }
+            // Against text with no balance to check, only a drawing reading that nearly all adds up is trusted more
+            let comparable = fromText.count <= 1 || best.score.checked || asDrawn.share >= 0.9
+            if comparable, asDrawn > best.score { best = (drawn, asDrawn); trace?.method = "drawn" }
         }
-        if fromText.count > 1 { return fromText }
-        trace?.method = "scanned"
+        // The file's own text is used unless it found nothing, or its running balance shows it misread.
+        // With no balance to check, it stays as it always was: there's nothing to prove a picture reads better.
+        if best.grid.count > 1, !best.score.checked || best.score.share >= 0.9 { return best.grid }
 
-        // A scanned statement: Vision reads the picture of each page
+        // Read as pictures by Vision: a scanned statement, or one whose text is garbled. Vision misreads too,
+        // so it's kept only when its rows are proven better than the text's.
         var tables: [[String]] = []
         var lines: [[String]] = []
         for index in 0..<document.pageCount {
@@ -124,9 +132,31 @@ enum StatementPDF {
             }
         }
         trace?.scannedTables = tables.count
-        let grid = tables.isEmpty ? withHeader(lines) : dropRepeatedHeaders(tables)
-        guard grid.count > 1 else { throw Problem.nothingFound }
-        return grid
+        let scanned = tables.isEmpty ? withHeader(lines) : dropRepeatedHeaders(tables)
+        let asScanned = score(scanned)
+        trace?.scannedShare = asScanned.share
+        trace?.scannedRows = max(0, scanned.count - 1)
+        if best.grid.count > 1, asScanned.proven <= best.score.proven { return best.grid }
+        trace?.method = "scanned"
+        guard scanned.count > 1 else { throw Problem.nothingFound }
+        return scanned
+    }
+
+    /// How much of a reading its own running balance proves: rows proven, then rows read.
+    /// `share` is the proven part, 0 when the table has no balance to check against.
+    struct Score: Comparable {
+        var proven = 0
+        var rows = 0
+        var share = 0.0
+        /// The table has a running balance to check against
+        var checked = false
+        static func < (a: Score, b: Score) -> Bool { (a.proven, a.rows) < (b.proven, b.rows) }
+    }
+
+    static func score(_ grid: [[String]]) -> Score {
+        guard grid.count > 1 else { return Score() }
+        let check = grid.count > 3 ? StatementImport.layout(in: StatementImport.csvText(grid))?.check : nil
+        return Score(proven: check?.addUp ?? 0, rows: grid.count - 1, share: balanceShare(grid), checked: (check?.rows ?? 0) > 0)
     }
 
     /// How many of a table's rows follow from the row before by its running balance: 0 to 1,

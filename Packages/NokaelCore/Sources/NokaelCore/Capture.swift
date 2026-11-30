@@ -185,6 +185,23 @@ public enum AlertParser {
                                "não compartilhe", "nunca compartilhe", "não reconhece",
                                "niemals", "geben sie", "nicht weiter", "betrug"]
 
+    /// The bank saying it received *your* payment, for a loan, card or bill: money that left your account.
+    /// Money someone paid you ("you have received a payment from…") never matches.
+    static func bankGotYourPayment(_ lower: String) -> Bool {
+        // Amounts have dots ("AED5781.00"), so the gaps allow anything but a line break, kept short
+        let patterns = [
+            // "we have received AED5781.00 payment towards LoanRecovery-EMI"
+            "\\breceived\\b.{0,40}?\\bpayment\\b.{0,20}?\\btowards?\\b",
+            // "we have received your payment of AED 500"
+            "\\breceived your\\b.{0,30}?\\bpayment\\b",
+            // "your payment of AED 500 towards your card has been received"
+            "\\byour\\b.{0,20}?\\bpayment\\b.{0,60}?\\b(has been|was|is) received\\b",
+        ]
+        let fromSomeone = lower.contains("received from") || lower.range(of: "\\bpayment\\b.{0,30}?\\bfrom\\b", options: .regularExpression) != nil
+        guard !fromSomeone else { return false }
+        return patterns.contains { lower.range(of: $0, options: .regularExpression) != nil }
+    }
+
     public static func read(_ original: String, homeCurrency: String, date: Date,
                             calendar: Calendar = .current, monthFirst: Bool = false) -> Capture? {
         examine(original, homeCurrency: homeCurrency, date: date, calendar: calendar, monthFirst: monthFirst).capture
@@ -227,6 +244,9 @@ public enum AlertParser {
             direction = .received
         } else if let own = ownSide(lower) {
             direction = own
+        } else if bankGotYourPayment(lower) {
+            // "We have received AED 5,781 payment towards LoanRecovery-EMI": the bank took it from you
+            direction = .spent
         } else {
             let spentAt = spentWords.compactMap { lower.range(of: $0)?.lowerBound }.min()
             let receivedAt = receivedWords.compactMap { lower.range(of: $0)?.lowerBound }.min()
@@ -241,7 +261,9 @@ public enum AlertParser {
             }
         }
         let printed = transactionDate(in: text, arrived: date, calendar: calendar, monthFirst: monthFirst)
-        return .capture(Capture(source: .sms, direction: direction, amount: amount, merchant: merchant ?? "",
+        // "Your salary has been credited" names no payer, but says what it is
+        let named = merchant ?? (direction == .received && !isReversal && CategoryRules.saysSalary(text) ? "Salary" : nil)
+        return .capture(Capture(source: .sms, direction: direction, amount: amount, merchant: named ?? "",
                                 cardHint: card, date: printed ?? date, text: original,
                                 accountHint: accounts.first, otherAccountHint: accounts.dropFirst().first,
                                 reference: reference, isTransfer: isTransfer, isReversal: isReversal,

@@ -26,6 +26,8 @@ struct FinanceSnapshot {
     let reserves: [Reserve]
     /// The spending category each loan's payments count under (loan id to category id)
     let loanCategories: [UUID: UUID]
+    /// The balance the bank's own message gave, for bank accounts whose newest entry came from that message
+    let bankSays: [UUID: Money]
 
     init(store: LedgerStore) {
         let settings = store.settings
@@ -82,6 +84,22 @@ struct FinanceSnapshot {
                              saved: reserves.filter { budgetAccounts.contains($0.accountId) }.map(\.amount).sum(settings.currency),
                              bills: bills, loanCategories: loanCategories)
         self.reserves = reserves
+
+        // Newest message first; each account takes only its newest, and only while nothing came after it
+        var says: [UUID: Money] = [:]
+        var seen = Set<UUID>()
+        for trace in store.captureTraces where trace.source == .sms {
+            guard let read = trace.read, let minor = read.balanceMinor, read.currency == settings.currency,
+                  let id = trace.entryId.flatMap(store.currentEntryId(from:)),
+                  let record = entries.first(where: { $0.id == id }),
+                  let accountId = record.lines.first(where: { line in
+                      accounts.first { $0.id == line.accountId }.map { [.bank, .savings].contains($0.kind) && !$0.archived } ?? false
+                  })?.accountId,
+                  seen.insert(accountId).inserted else { continue }
+            let newest = entries.first { $0.status == .posted && $0.lines.contains { $0.accountId == accountId } }
+            if newest?.id == id { says[accountId] = Money(minorUnits: minor, currency: read.currency) }
+        }
+        self.bankSays = says
     }
 
     /// A built-in category by its role, or by name in stores from before roles
@@ -192,7 +210,7 @@ struct FinanceSnapshot {
             let moved = record.lines.filter { spendable.contains($0.accountId) }
                 .map { Money(minorUnits: $0.minorUnits, currency: $0.currency) }.sum(currency)
             guard !moved.isZero, let account = record.lines.first(where: { spendable.contains($0.accountId) })?.accountId else { continue }
-            let item = PlannedItem(id: record.id, name: record.memo.isEmpty ? "Entry" : record.memo,
+            let item = PlannedItem(id: record.id, name: record.memo.isEmpty ? "Item" : record.memo,
                                    direction: moved.isPositive ? .inflow : .outflow, amount: moved.magnitude,
                                    schedule: Schedule(start: record.date, frequency: .monthly(every: 1)), accountId: account)
             items.append(item)
@@ -391,8 +409,9 @@ struct FinanceSnapshot {
 
     func safeToSpend(through end: Date? = nil, buffer: Money? = nil) -> SafeToSpend {
         let calculator = safeToSpendCalculator(buffer: buffer)
-        // Bills due on payday are held back too: the salary may land after them
-        guard end == nil, let payday = nextIncomeDate else {
+        // Bills due on payday are held back too, as the salary may land after them,
+        // unless the person said their pay always comes first
+        guard end == nil, !settings.payBeforeBills, let payday = nextIncomeDate else {
             return calculator.calculate(today: today, periodEnd: end ?? defaultPeriodEnd)
         }
         return calculator.calculate(today: today, periodEnd: defaultPeriodEnd, billsThrough: endOfDay(payday))
@@ -461,7 +480,7 @@ struct FinanceSnapshot {
         let future = futureMovements
         return CashForecaster.forecast(start: spendable.map { balance($0.id) }.sum(currency), items: items + future.items,
                                        occurrences: occurrences + future.occurrences, spendableAccountIds: Set(spendable.map(\.id)),
-                                       today: today, through: end, calendar: calendar)
+                                       today: today, through: end, payFirst: settings.payBeforeBills, calendar: calendar)
     }
 
     // MARK: - Savings

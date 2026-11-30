@@ -191,7 +191,7 @@ final class JourneyUITests: XCTestCase {
         newest.tap()
         let open = app.buttons["openTraceEntry"]
         XCTAssertTrue(open.waitForExistence(timeout: 5))
-        XCTAssertEqual(open.label, "Open the entry it joined")
+        XCTAssertEqual(open.label, "Open the item it joined")
         open.tap()
         expect("From 2 bank messages", "The entry lists both messages")
         expect("Samira Okello", "The person's name replaced the bank's channel")
@@ -208,20 +208,24 @@ final class JourneyUITests: XCTestCase {
         wait(for: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: undo)], timeout: 15)
         for _ in 0..<2 where !delete.isHittable { app.swipeUp() }
         delete.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(app.staticTexts["Delete this transaction?"].waitForExistence(timeout: 5), "Asks before deleting")
+        XCTAssertTrue(app.staticTexts["Delete this item?"].waitForExistence(timeout: 5), "Asks before deleting")
         let inDialog = app.popovers.buttons["Delete"]
         (inDialog.exists ? inDialog : app.sheets.buttons["Delete"]).tap()
-        expect("Transaction deleted.", "Deleted")
+        expect("Item deleted.", "Deleted")
         let older = app.buttons["captureTrace.1"]
         XCTAssertTrue(older.waitForExistence(timeout: 5))
         older.tap()
         let deleted = app.buttons["openTraceEntry"].firstMatch
         XCTAssertTrue(deleted.waitForExistence(timeout: 5))
-        XCTAssertEqual(deleted.label, "Open the deleted entry")
+        XCTAssertEqual(deleted.label, "Open the deleted item")
         deleted.tap()
         let restore = app.buttons["restoreEntry"]
         XCTAssertTrue(restore.waitForExistence(timeout: 5))
         restore.tap()
+        // Asks first, so a stray tap can't bring it back
+        let confirm = app.sheets.buttons["Restore"].exists ? app.sheets.buttons["Restore"] : app.buttons["Restore"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Asks before restoring")
+        confirm.tap()
         expect("Restored.", "The deleted entry is back")
     }
 
@@ -456,7 +460,7 @@ final class JourneyUITests: XCTestCase {
     func testPayABill() {
         launch(["-demoData", "-plus", "-tab", "bills"])
         tapScrolling(button("Rent"), "Rent")
-        tapScrolling(button("Record Payment"), "Record Payment")
+        tapScrolling(app.buttons["markBillPaid"].firstMatch, "Mark as paid")
         tapScrolling(button("Save payment"), "Save payment")
         sleep(1)
         tab("Accounts")
@@ -622,7 +626,61 @@ final class JourneyUITests: XCTestCase {
         let friend = app.buttons["Alex"].firstMatch
         XCTAssertTrue(friend.waitForExistence(timeout: 5), "Offers the friend you owe")
         friend.tap()
-        expect("Recorded as a payment to Alex.", "The transfer became a payment")
+        expect("Saved as a payment to Alex.", "The transfer became a payment")
+    }
+
+    /// Money in that was really money out: changed from the menu, with the account's new balance, then undone
+    @MainActor
+    func testMoneyInBecomesMoneyOutAndUndo() {
+        launch(["-demoData", "-loanMessage", "-tab", "accounts"])
+        tapScrolling(button("Current account"), "Current account")
+        tapScrolling(button("LoanRecovery-EMI"), "the bank message entry")
+        tapScrolling(button("It was something else"), "It was something else")
+        let flip = app.buttons["Money went out, not in"].firstMatch
+        XCTAssertTrue(flip.waitForExistence(timeout: 5), "Money in can be money out")
+        flip.tap()
+        XCTAssertTrue(element("Changed to money out.").waitForExistence(timeout: 5), "Says what changed")
+        XCTAssertTrue(element("is now AED").exists, "Says the new balance")
+        let undo = app.buttons["Undo"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 5), "Can be undone")
+        undo.tap()
+        XCTAssertTrue(element("Undone.").waitForExistence(timeout: 5), "Undone")
+    }
+
+    /// Money in that was the bank taking a loan payment becomes that payment
+    @MainActor
+    func testMoneyInBecomesALoanPayment() {
+        launch(["-demoData", "-loanMessage", "-tab", "accounts"])
+        tapScrolling(button("Current account"), "Current account")
+        tapScrolling(button("LoanRecovery-EMI"), "the bank message entry")
+        tapScrolling(button("It was something else"), "It was something else")
+        let loan = app.buttons["This was a loan or card payment"].firstMatch
+        XCTAssertTrue(loan.waitForExistence(timeout: 5), "Money in can be a loan payment")
+        loan.tap()
+        tapScrolling(app.buttons["Save"].firstMatch, "Save")
+        XCTAssertTrue(element("Saved as a payment to").waitForExistence(timeout: 5), "Saved as a loan payment")
+        XCTAssertTrue(app.buttons["Undo"].firstMatch.exists, "Can be undone")
+    }
+
+    /// A payment saved twice is joined from Delete, not deleted, and can be undone
+    @MainActor
+    func testSavedTwiceIsJoinedNotDeleted() {
+        launch(["-demoData", "-savedTwice", "-tab", "accounts"])
+        tapScrolling(button("Current account"), "Current account")
+        tapScrolling(button("Bonus"), "the typed entry")
+        tapScrolling(app.buttons["Delete"].firstMatch, "Delete")
+        let join = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Same as Other income'")).firstMatch
+        XCTAssertTrue(join.waitForExistence(timeout: 5), "Delete offers joining the same payment")
+        let offer = XCTAttachment(screenshot: app.screenshot())
+        offer.name = "join-offer"
+        offer.lifetime = .keepAlways
+        add(offer)
+        join.tap()
+        XCTAssertTrue(element("Joined. It's counted once.").waitForExistence(timeout: 5), "Says it's counted once")
+        let undo = app.buttons["Undo"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 5), "Can be undone")
+        undo.tap()
+        XCTAssertTrue(element("Undone.").waitForExistence(timeout: 5), "Undone")
     }
 
     /// Free keeps an accurate picture: the first statement import and export need no Plus
@@ -634,7 +692,7 @@ final class JourneyUITests: XCTestCase {
         app.buttons["Close"].firstMatch.tap()
         sleep(1)
         tapScrolling(button("Backup & your data"), "Backup & your data")
-        let export = button("Export all entries")
+        let export = app.buttons["exportCSV"].firstMatch
         tapScrolling(export, "Export")
         XCTAssertFalse(element("Your money, tracked automatically").waitForExistence(timeout: 2), "Export doesn't ask for Plus")
     }
@@ -674,7 +732,7 @@ final class JourneyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Show amounts"].exists, "Privacy must be on")
         tab("More")
         tapScrolling(button("Privacy & Security"), "Privacy & Security")
-        tapScrolling(button("Privacy Mode"), "Privacy Mode")
+        tapScrolling(app.buttons["hideAmountsRow"].firstMatch, "Hide amounts")
         app.buttons["Standard"].tap()
         tab("More")
         tapScrolling(button("Backup & your data"), "Backup & your data")

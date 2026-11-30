@@ -17,16 +17,17 @@ extension Redesign {
     /// The fifth tab: finance pages, automation, then the person's own pages
     struct MoreTab: View {
         @Environment(AppModel.self) private var app
+        @Environment(\.dynamicTypeSize) private var typeSize
 
         var body: some View {
             group("Finance") {
-                row("arrow.up.arrow.down", "Activity", "Transactions and history") { app.show(.activity) }
+                row("arrow.up.arrow.down", "Activity", "Every item and its history") { app.show(.activity) }
                 line
-                row("chart.xyaxis.line", "Reports", "Where your money went, month by month") { app.show(.reports) }
+                row("chart.xyaxis.line", "Reports", "Where your money went each month") { app.show(.reports) }
                 line
                 row("calendar", "Money ahead", "Your balance over the next weeks", plus: true) { app.show(.forecast, needs: .moneyAhead) }
                 line
-                row("square.and.arrow.down", "Import a statement", "Add a bank's CSV or PDF in one go") {
+                row("square.and.arrow.down", "Import a statement", "PDF, Excel or CSV from your bank") {
                     app.open(.importStatement(nil))
                 }
             }
@@ -40,7 +41,7 @@ extension Redesign {
                 line
                 row("gearshape", "Settings", "Appearance, notifications and categories") { app.show(.settings) }
                 line
-                row("lock.shield", "Privacy & Security", "Privacy Mode and Face ID") { app.show(.privacy) }
+                row("lock.shield", "Privacy & Security", "Hide amounts and Face ID") { app.show(.privacy) }
                 line
                 row("externaldrive", "Backup & your data", backupLine) { app.show(.data) }
                 line
@@ -90,11 +91,12 @@ extension Redesign {
                     .frame(width: 38, height: 38)
                     .background(Theme.primary.opacity(0.075), in: Circle())
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
+                    (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3)) : AnyLayout(HStackLayout(spacing: 6))) {
                         Text(title).rdText(.cardTitle)
                         if plus && !app.isPlus { PlusTag() }
                     }
-                    Text(subtitle).rdText(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                    // One line normally; at the largest text sizes it wraps rather than being cut off
+                    Text(subtitle).rdText(.caption).foregroundStyle(Theme.muted).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                 }
                 Spacer(minLength: 8)
                 if chevron {
@@ -136,6 +138,8 @@ extension Redesign {
                     case .reminders: NotificationsPage()
                     case .intelligenceSettings: IntelligenceSettingsPage()
                     case .netWorth: NetWorthPage()
+                    case .recentlyDeleted: RecentlyDeletedPage()
+                    case .putRight: PutRightPage()
                     }
                 }
                 .padding(.horizontal, 20)
@@ -171,7 +175,7 @@ extension Redesign {
             case .profile: "My Profile"
             case .settings: "Settings"
             case .privacy: "Privacy & Security"
-            case .privacyMode: "Privacy Mode"
+            case .privacyMode: "Hide amounts"
             case .help: "Help & Support"
             case .capture: "Automatic capture"
             case .captureBank: "Bank messages"
@@ -184,7 +188,9 @@ extension Redesign {
             case .history: "Change history"
             case .reminders: "Notifications"
             case .intelligenceSettings: "Apple Intelligence"
-            case .netWorth: "Net worth"
+            case .netWorth: "Total after debts"
+            case .recentlyDeleted: "Recently deleted"
+            case .putRight: "Check against your bank"
             }
         }
     }
@@ -211,7 +217,7 @@ extension Redesign {
                     .onSubmit { app.holder = name.trimmingCharacters(in: .whitespaces) }
             }
             .rdPanel()
-            Redesign.footnote("Shown in the greeting on Home and on your card. It stays on this iPhone and in your backups.")
+            Redesign.footnote("Shown in the greeting on Home and on your card. Stays on this iPhone and in your backups.")
                 .padding(.top, 8).padding(.leading, 4)
             .onAppear { name = app.holder }
             .onDisappear { app.holder = name.trimmingCharacters(in: .whitespaces) }
@@ -261,7 +267,7 @@ extension Redesign {
                 link("sparkles", "Apple Intelligence", AppleIntelligence.isReady ? "On" : "Off") { app.show(.intelligenceSettings) }
             }
             .rdPanel(padding: 0)
-            Redesign.footnote("The currency is set when you start and can't be changed, so your history stays in one currency.")
+            Redesign.footnote("The currency can't be changed, so your history stays in one currency.")
                 .padding(.top, 8).padding(.horizontal, 4)
 
             Text("Your finances, simplified.\nNokael Money \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
@@ -317,7 +323,7 @@ extension Redesign {
                     }
                 }
                 .padding(.top, 24)
-                ToggleRow(title: "Hide amounts", detail: "Notifications say what happened without saying how much, so a glance at the Lock Screen gives nothing away.",
+                ToggleRow(title: "Hide amounts", detail: "Notifications don't show amounts.",
                           isOn: $hideAmounts)
                     .padding(.top, 16)
                 if Notifications.isOn(.spending) && !hasCaptures {
@@ -326,7 +332,7 @@ extension Redesign {
                     Button("Set up automatic capture") { app.show(.capture) }
                         .buttonStyle(QuietButtonStyle())
                 }
-                Redesign.footnote("Each bill reminds you 2 days before it's due unless you change it on the bill. Everything is worked out on this iPhone; nothing is sent anywhere.")
+                Redesign.footnote("Bills remind you 2 days before they're due. You can change it on each bill.")
                     .padding(.top, 16).padding(.horizontal, 4)
             }
             .id(changes)
@@ -401,8 +407,8 @@ extension Redesign {
             }
             Redesign.footnote(system != .ready ? system.explanation
                 : app.isPlus && cloud.offered && cloudOn && enabled
-                    ? "A summary of your month and answers to your questions use Apple's larger model on Private Cloud Compute when you're online. Apple uses your data only to answer and doesn't keep it. Offline, everything runs on this iPhone. Always check before saving."
-                    : "Quick add from a sentence, category suggestions, a summary of your month and answers to your questions. Runs privately on this iPhone, free and offline. Always check before saving.")
+                    ? "When you're online, month summaries and answers to your questions use Apple's private cloud. Apple uses your request only to answer it and doesn't keep it. Offline, they run on this iPhone. Always check before saving."
+                    : "Quick add, category ideas, month summaries and answers. Runs on this iPhone, free and offline. Always check before saving.")
                 .padding(.top, 12).padding(.horizontal, 4)
         }
     }
@@ -414,7 +420,7 @@ extension Redesign {
             Button { app.show(.privacyMode) } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "eye.slash").frame(width: 22)
-                    Text("Privacy Mode").rdText(.body)
+                    Text("Hide amounts").rdText(.body)
                     Spacer()
                     Text(!app.privacy.on ? "Off" : app.privacy.enhanced ? "Enhanced" : "Standard")
                         .rdText(.detail).foregroundStyle(Theme.muted)
@@ -423,6 +429,7 @@ extension Redesign {
                 .padding(.horizontal, 16).frame(minHeight: 54).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("hideAmountsRow")
             .rdPanel(padding: 0)
             Redesign.footnote("Hides your amounts so you can check Nokael Money in public.")
                 .padding(.top, 8).padding(.horizontal, 4).padding(.bottom, 24)
@@ -442,7 +449,7 @@ extension Redesign {
                 Image(systemName: "iphone").foregroundStyle(Theme.primary).frame(width: 22)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Your data stays on this iPhone").rdText(.detailStrong)
-                    Text("Your accounts and transactions are stored on this device, not on a server. Save a backup to keep a copy.")
+                    Text("Your accounts and activity stay on this phone, not our servers. Shared budgets are included in links you choose to send. Backups go where you save them.")
                         .rdText(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -460,22 +467,22 @@ extension Redesign {
                                 set: { app.privacy.enhanced = $0 == "Enhanced" })
 
             VStack(spacing: 0) {
-                toggle("Privacy Mode", "Hide sensitive financial information", "eye.slash", $app.privacy.on)
+                toggle("Hide amounts", "Hide sensitive financial information", "eye.slash", $app.privacy.on)
             }
             .rdPanel(padding: 0)
-            Redesign.footnote("You can also tap the eye on Home's safe-to-spend card. It switches Privacy Mode everywhere at once.")
+            Redesign.footnote("You can also tap the eye on Home. It hides amounts everywhere.")
                 .padding(.top, 8).padding(.horizontal, 4).padding(.bottom, 24)
 
             Redesign.overline("Level")
             Pills(options: ["Standard", "Enhanced"], selection: level)
             Redesign.footnote(app.privacy.enhanced
                 ? "Hides amounts, and the details you choose below. Each one is replaced with a neutral label."
-                : "Hides every amount. Account names, transactions and the rest of the app stay as they are.")
+                : "Hides every amount. Account names, items and the rest of the app stay as they are.")
                 .padding(.top, 8).padding(.horizontal, 4).padding(.bottom, 16)
 
             if app.privacy.enhanced {
                 VStack(spacing: 0) {
-                    toggle("Hide Transaction Details", "Names, merchants, notes and categories", "list.bullet", $app.privacy.hideDetails)
+                    toggle("Hide Item Details", "Names, merchants, notes and categories", "list.bullet", $app.privacy.hideDetails)
                     line
                     toggle("Hide Account Names", "Shown as Account 1, Account 2", "wallet.bifold", $app.privacy.hideAccountNames)
                     line
@@ -488,14 +495,14 @@ extension Redesign {
 
             Redesign.overline("Opening and leaving")
             VStack(spacing: 0) {
-                toggle("Remember Privacy Mode", "Reopen the way you left it. When off, amounts show each time you open the app.",
+                toggle("Keep amounts hidden", "Reopen the way you left it. When off, amounts show each time you open the app.",
                        "arrow.clockwise", $app.privacy.remember)
                 line
                 toggle("Hide When You Leave", "Cover the screen in the app switcher", "rectangle.on.rectangle", $app.privacy.coverInBackground)
             }
             .rdPanel(padding: 0)
 
-            Redesign.footnote("Privacy Mode changes only what's on screen. Your figures aren't changed, and it doesn't stop screenshots or lock the app. For that, use Lock with Face ID.")
+            Redesign.footnote("Hiding amounts only changes what's shown on screen. Your figures stay the same. It doesn't stop screenshots. Use Lock with Face ID to lock the app.")
                 .padding(.top, 16).padding(.horizontal, 4)
         }
 
@@ -535,24 +542,64 @@ extension Redesign {
         @State private var restoring = false
         @State private var exportURL: URL?
         @State private var confirmErase = false
+        @State private var restoringCopy: URL?
 
         var body: some View {
             Redesign.overline("Backup")
             VStack(spacing: 0) {
-                LinkRow(symbol: "externaldrive.badge.plus", title: "Save a backup", detail: "A file you can keep in iCloud Drive or elsewhere") { save() }
+                LinkRow(symbol: "externaldrive.badge.plus", title: "Save a backup", detail: "A file you can keep in iCloud Drive or elsewhere",
+                        badge: app.isPlus ? nil : "PLUS") { if app.check(.export) { save() } }
                     .accessibilityIdentifier("saveBackup")
                 Redesign.hairline.padding(.leading, 68)
                 LinkRow(symbol: "clock.arrow.circlepath", title: "Restore from a backup", detail: "Replaces what's on this iPhone") { restoring = true }
             }
             .rdPanel(padding: 0)
             Redesign.footnote(app.store.settings.lastBackupAt.map { "Last backup \($0.formatted(.relative(presentation: .named)))." }
-                              ?? "No backup yet. Your data is only on this iPhone. Save one to iCloud Drive or another place you trust.")
+                              ?? "No backup yet. Save one to iCloud Drive or another place you trust.")
                 .padding(.top, 8).padding(.horizontal, 4).padding(.bottom, 24)
+
+            Redesign.overline("Put things right")
+            VStack(spacing: 0) {
+                LinkRow(symbol: "trash.slash", title: "Recently deleted", detail: "Bring back what you deleted or stopped") { app.show(.recentlyDeleted) }
+                    .accessibilityIdentifier("recentlyDeleted")
+                Redesign.hairline.padding(.leading, 68)
+                LinkRow(symbol: "checkmark.seal", title: "Check against your bank", detail: "Find what's missing, account by account") { app.show(.putRight) }
+                    .accessibilityIdentifier("putRight")
+            }
+            .rdPanel(padding: 0)
+            .padding(.bottom, 24)
+
+            // Only for the data kept on this iPhone, not the demo's
+            let copies = app.store.isOnDisk ? LedgerStore.localCopies().prefix(12) : []
+            if !copies.isEmpty {
+                Redesign.overline("Copies on this iPhone")
+                VStack(spacing: 0) {
+                    ForEach(Array(copies.enumerated()), id: \.element.id) { i, copy in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(copy.date.formatted(date: .abbreviated, time: .shortened)).rdText(.detail)
+                                Text(copy.automatic ? "Made by itself" : copy.url.deletingPathExtension().lastPathComponent
+                                     .replacingOccurrences(of: #" \d{4}-\d{2}-\d{2}.*$"#, with: "", options: .regularExpression))
+                                    .rdText(.caption).foregroundStyle(Theme.muted)
+                            }
+                            Spacer()
+                            Button("Restore") { restoringCopy = copy.url }.rdText(.caption).foregroundStyle(Theme.primary)
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 12)
+                        if i < copies.count - 1 { Redesign.hairline.padding(.leading, 16) }
+                    }
+                }
+                .rdPanel(padding: 0)
+                Redesign.footnote("A copy is made each day on this iPhone, so a mistake can be undone. Also save a backup to iCloud Drive in case you lose the phone.")
+                    .padding(.top, 8).padding(.horizontal, 4).padding(.bottom, 24)
+            }
 
             Redesign.overline("Your data")
             VStack(spacing: 0) {
-                // Free for everyone: people's records are theirs to take
-                LinkRow(symbol: "square.and.arrow.up", title: "Export all entries (CSV)", detail: "A spreadsheet for your own records") { export() }
+                // Plus: a file to take away. Restore, Recently deleted and daily copies stay free.
+                LinkRow(symbol: "square.and.arrow.up", title: "Export payments and income (CSV)", detail: "A spreadsheet for your own records. Includes deleted items.",
+                        badge: app.isPlus ? nil : "PLUS") { if app.check(.export) { export() } }
+                    .accessibilityIdentifier("exportCSV")
                 if let exportURL {
                     ShareLink(item: exportURL) {
                         Label("Share export", systemImage: "doc.text").rdText(.label).foregroundStyle(Theme.primary)
@@ -573,13 +620,13 @@ extension Redesign {
                 }
                 .rdPanel(padding: 0)
                 .accessibilityIdentifier("shareCrashReport")
-                Redesign.footnote("Nokael Money stopped unexpectedly. The report says where, with your iOS and app version. It holds none of your accounts or amounts, and goes only where you send it.")
+                Redesign.footnote("The app closed suddenly. The report says where, with your iOS and app version. It has none of your accounts, items or amounts, and goes only where you send it.")
                     .padding(.top, 8).padding(.horizontal, 4).padding(.bottom, 24)
             }
 
             Button(role: .destructive) { confirmErase = true } label: { Text("Delete all data on this iPhone").foregroundStyle(Theme.destructive) }
                 .buttonStyle(QuietButtonStyle())
-            Redesign.footnote("Removes every account, entry, budget and bill from this device. Without a backup, this can't be undone.")
+            Redesign.footnote("Removes every account, item, budget and bill from this device. Without a backup, this can't be undone.")
                 .padding(.top, 8).padding(.horizontal, 4)
                 .fileExporter(isPresented: $exporting, document: document, contentType: .json,
                               defaultFilename: "Nokael Money backup \(LedgerStore.fileStamp(Date()))") { result in
@@ -591,14 +638,14 @@ extension Redesign {
                         if (failure as NSError).code != NSUserCancelledError { app.toast = Toast(message: "Couldn't save the backup.", isError: true) }
                     }
                 }
-                .modifier(RestoreFlow(isPresented: $restoring))
+                .modifier(RestoreFlow(isPresented: $restoring, copy: $restoringCopy))
                 .confirmationDialog("Delete all data?", isPresented: $confirmErase, titleVisibility: .visible) {
                     Button("Delete everything", role: .destructive) {
                         app.attempt("Everything was deleted.") { try app.store.eraseAllData() }
                             .map { app.toast = Toast(message: $0, isError: true) }
                         app.go(.home)
                     }
-                } message: { Text("This can't be undone.") }
+                } message: { Text("A copy is kept in Files › Nokael Money › Backups in case you change your mind. Delete it there to remove everything.") }
         }
 
         private func save() {
@@ -638,6 +685,8 @@ extension Redesign {
     struct RestoreFlow: ViewModifier {
         @Environment(AppModel.self) private var app
         @Binding var isPresented: Bool
+        /// A copy in the Backups folder to restore instead of picking a file
+        var copy: Binding<URL?> = .constant(nil)
         @State private var pending: Backup?
         @State private var error: String?
 
@@ -653,6 +702,17 @@ extension Redesign {
                         error = e.errorDescription
                     } catch {
                         self.error = "Couldn't open that file."
+                    }
+                }
+                .onChange(of: copy.wrappedValue) { _, url in
+                    guard let url else { return }
+                    copy.wrappedValue = nil
+                    do {
+                        pending = try LedgerStore.readBackup(try Data(contentsOf: url))
+                    } catch let e as BackupError {
+                        error = e.errorDescription
+                    } catch {
+                        self.error = "Couldn't open that copy."
                     }
                 }
                 .confirmationDialog("Replace everything on this iPhone?",
@@ -706,7 +766,7 @@ extension Redesign {
         var body: some View {
             let s = app.snapshot
             let all = s.accountRecords.filter { $0.kind.isCategory && !$0.isSystem }
-            Redesign.footnote("Turn off the categories you don't use. They leave your budget and the add screen, and their plan goes back to \"not planned\". What you spent in them stays in your history.")
+            Redesign.footnote("Turn off categories you don't use. They leave your budget and the add screen, and their plan goes back to not planned. What you spent in them stays.")
                 .padding(.bottom, 16)
             section("Spending", all.filter { $0.kind == .expense && !$0.archived })
             section("Income", all.filter { $0.kind == .income && !$0.archived })
@@ -800,6 +860,8 @@ extension Redesign {
     /// What Nokael Plus adds and the three ways to get it. Prices come from the App Store, in the person's own currency.
     struct PaywallPage: View {
         let feature: PlusFeature?
+        /// Says why it's showing: a limit reached, or a good moment to ask
+        var headline: String? = nil
         @Environment(AppModel.self) private var app
         @Environment(\.openURL) private var openURL
         @State private var selected = PlusStore.yearly
@@ -820,7 +882,7 @@ extension Redesign {
         var body: some View {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Your money, tracked automatically").rdText(.heading)
+                    Text(headline ?? "Your money, tracked automatically").rdText(.heading)
                     Text("Nokael Plus: less work, more clarity. Everything in the free app, plus:")
                         .rdText(.body).foregroundStyle(Theme.muted)
                 }
@@ -836,7 +898,7 @@ extension Redesign {
                     }
                 }
                 // Say plainly what never needs Plus, so nobody feels their picture is incomplete without it
-                Redesign.footnote("Free always includes unlimited accounts and transactions, budgets, bills, debts, safe to spend, Siri, export, backup and Privacy Mode.")
+                Redesign.footnote("Free includes up to \(FreePlan.accounts) accounts and \(FreePlan.bills) bills, plus budgets, debts, Safe to spend, Siri and Hide amounts.")
                 plans
                 Problem(text: problem)
                 Button { Task { await buy() } } label: {
@@ -867,7 +929,7 @@ extension Redesign {
                 if plus.products.isEmpty { await plus.loadProducts() }
                 trialEligible = await plus.products.first { $0.id == PlusStore.yearly }?.subscription?.isEligibleForIntroOffer ?? false
             }
-            .onChange(of: plus.isPlus) { _, isPlus in if isPlus && feature != nil { app.back() } }
+            .onChange(of: plus.isPlus) { _, isPlus in if isPlus && (feature != nil || headline != nil) { app.back() } }
         }
 
         @ViewBuilder private var plans: some View {

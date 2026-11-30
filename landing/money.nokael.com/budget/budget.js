@@ -2,6 +2,8 @@
 // sends to the website, and shows it. Only textContent is used, so nothing in the link becomes page code.
 (function () {
   var raw = (location.hash || '').replace(/^#/, '');
+  // Opened from the website rather than a shared link: say what the page is for
+  if (!raw) { document.getElementById('about').hidden = false; return; }
   var values = {}, lines = [];
   raw.split('&').forEach(function (pair) {
     var i = pair.indexOf('=');

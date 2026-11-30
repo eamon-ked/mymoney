@@ -154,7 +154,7 @@ footer {
   font-size: 15px;
 }
 footer p { margin: 0; }
-footer nav { display: flex; gap: 24px; }
+footer nav { display: flex; flex-wrap: wrap; gap: 4px 24px; }
 footer a { display: inline-block; padding-block: 4px; text-underline-offset: 3px; }
 
 @media (max-width: 860px) {
@@ -186,6 +186,7 @@ footer a { display: inline-block; padding-block: 4px; text-underline-offset: 3px
           <img src="https://tools.applemediaservices.com/api/badges/download-on-the-app-store/black/en-us?size=250x83" width="168" height="56" alt="Download on the App Store" referrerpolicy="no-referrer">
         </a>
         <p class="fineprint">Free to download. Requires iOS 17.6 or later.</p>
+        <p class="fineprint"><a href="/guide/">How to use Nokael Money</a></p>
       </div>
     </div>
     <div class="showcase">
@@ -212,6 +213,12 @@ footer a { display: inline-block; padding-block: 4px; text-underline-offset: 3px
 </main>
 <footer>
   <p>Made by Nokael</p>
+  <nav aria-label="Pages">
+    <a href="/guide/">How to use</a>
+    <a href="/friend/">A free month for a friend</a>
+    <a href="/budget/">Shared budgets</a>
+    <a href="/owe/">Money reminders</a>
+  </nav>
   <nav aria-label="Legal">
     <a href="https://mymoney-legal-docs.pages.dev/privacy-policy">Privacy</a>
     <a href="https://mymoney-legal-docs.pages.dev/terms-of-service">Terms</a>

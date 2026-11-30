@@ -237,7 +237,7 @@ extension Redesign {
     enum Page: Hashable {
         case activity, reports, forecast, profile, settings, privacy, privacyMode, help
         case capture, data, plus, categories, history, reminders, intelligenceSettings, netWorth
-        case recentlyDeleted, putRight
+        case recentlyDeleted, putRight, feedback
         case captureBank, captureApplePay, captureSiri, captureActivity
     }
 
@@ -448,6 +448,12 @@ extension Redesign {
         var unpaidBills: [Bill] {
             let end = calendar.date(byAdding: .day, value: 30, to: today) ?? today
             return bills.filter { $0.isOpen && $0.due <= end }
+        }
+
+        /// Unpaid bills due in the next 7 days, overdue first: all Home shows
+        var billsDueThisWeek: [Bill] {
+            let end = calendar.date(byAdding: .day, value: 7, to: today) ?? today
+            return unpaidBills.filter { $0.due <= end }
         }
 
         var moneyAccounts: [Account] { accounts.filter { $0.kind.holdsMoney } }

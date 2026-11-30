@@ -312,16 +312,18 @@ extension Redesign {
                     }
                 }
 
-                if !(starting && app.bills.isEmpty) {
+                // Only bills due within a week (or overdue). With none, the section goes; the Bills tab has the rest.
+                // Someone with no bills yet still gets the nudge to add one.
+                let dueSoon = app.billsDueThisWeek
+                if !dueSoon.isEmpty || (app.bills.isEmpty && !starting) {
                 VStack(alignment: .leading, spacing: 0) {
                     SectionHeading(title: "Upcoming Bills", action: "See all") { app.go(.bills) }
                         .accessibilityIdentifier("seeAllBills")
                     Group {
-                        if app.unpaidBills.isEmpty {
-                            EmptyNote(text: app.bills.isEmpty ? "No bills yet. Add rent, phone or any regular payment on the Bills tab."
-                                      : "All taken care of. No bills due in the next 30 days.")
+                        if dueSoon.isEmpty {
+                            EmptyNote(text: "No bills yet. Add rent, phone or any regular payment on the Bills tab.")
                         } else {
-                            Divided(items: Array(app.unpaidBills.prefix(3))) { BillRow(bill: $0, compact: true) }
+                            Divided(items: Array(dueSoon.prefix(3))) { BillRow(bill: $0, compact: true) }
                         }
                     }
                     .rdPanel(padding: 14)

@@ -179,7 +179,7 @@ enum ImportReport {
         bytes < 1024 ? "under 1 KB" : bytes < 1_048_576 ? "\(bytes / 1024) KB" : "\(bytes / 1_048_576) MB"
     }
 
-    private static func model() -> String {
+    static func model() -> String {
         var info = utsname()
         uname(&info)
         return withUnsafeBytes(of: &info.machine) { raw in

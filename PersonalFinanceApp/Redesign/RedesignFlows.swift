@@ -1523,6 +1523,7 @@ extension Redesign {
             case "captureApplePay": app.show(.capture); app.show(.captureApplePay)
             case "captureSiri": app.show(.capture); app.show(.captureSiri)
             case "settings": app.show(.settings)
+            case "feedback": app.show(.feedback)
             case "payday": app.open(.payday)
             case "choose": app.open(.whatHappened)
             case "guide": app.open(.help)

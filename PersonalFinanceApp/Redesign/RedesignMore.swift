@@ -49,6 +49,9 @@ extension Redesign {
                 line
                 row("questionmark", "Help & Support", "Answers and how things work") { app.show(.help) }
                 line
+                row("bubble.left", "Send feedback", "Ideas, problems and complaints") { app.show(.feedback) }
+                    .accessibilityIdentifier("feedbackRow")
+                line
                 tellAFriend
             }
         }
@@ -140,6 +143,7 @@ extension Redesign {
                     case .netWorth: NetWorthPage()
                     case .recentlyDeleted: RecentlyDeletedPage()
                     case .putRight: PutRightPage()
+                    case .feedback: FeedbackPage()
                     }
                 }
                 .padding(.horizontal, 20)
@@ -191,6 +195,7 @@ extension Redesign {
             case .netWorth: "Total after debts"
             case .recentlyDeleted: "Recently deleted"
             case .putRight: "Check against your bank"
+            case .feedback: "Send feedback"
             }
         }
     }
